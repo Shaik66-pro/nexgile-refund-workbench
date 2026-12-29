@@ -45,6 +45,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
             idempotency_key TEXT UNIQUE NOT NULL,
             reason TEXT DEFAULT '',
             fault_mode TEXT DEFAULT 'normal',
+            communication_status TEXT NOT NULL DEFAULT 'PENDING',
             status TEXT NOT NULL,
             provider_tx_id TEXT,
             attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -107,6 +108,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(refund_requests)").fetchall()}
+    if "communication_status" not in cols:
+        conn.execute("ALTER TABLE refund_requests ADD COLUMN communication_status TEXT NOT NULL DEFAULT 'PENDING'")
 
 
 def reset_and_seed_synthetic(

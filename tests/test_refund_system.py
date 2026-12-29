@@ -8,12 +8,15 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from checkout.app import ValidationError, create_handler, submit_refund
+from checkout.app import IdempotencyConflictError, ValidationError, create_handler, submit_refund
 from ledger.db import get_connection, init_schema, reset_and_seed_synthetic
 from ledger.fx import convert_cents_to_usd, to_cents
 from ledger.reconcile import reconcile_from_db
+from loadgen.run_load import run_load_scenario
+from scripts.clawback import build_clawback_preview
 from worker.worker_pool import process_queue_with_four_workers
 
 
@@ -206,9 +209,117 @@ class RefundSystemTests(unittest.TestCase):
                 body = json.loads(resp.read())
                 self.assertEqual(resp.status, 201)
                 self.assertTrue(body["state"]["reconciliation"]["reconciled_clean"])
+                refund_id = body["refund"]["id"]
+
+            # Reusing same idempotency_key with changed customer details must return 409 Conflict
+            conflict_req = Request(
+                f"http://127.0.0.1:{port}/api/refunds",
+                data=json.dumps(
+                    {
+                        "order_id": "ORD-HTTP-1",
+                        "customer_id": "CUST-CHANGED",
+                        "amount": "33.33",
+                        "currency": "USD",
+                        "idempotency_key": "idem-http-1",
+                        "safe_mode": True,
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(conflict_req)
+            self.assertEqual(ctx.exception.code, 409)
+            ctx.exception.close()
+
+            # Updating existing customer details via PATCH propagates to ledger & settlements
+            patch_req = Request(
+                f"http://127.0.0.1:{port}/api/refunds/{refund_id}",
+                data=json.dumps(
+                    {
+                        "customer_id": "CUST-HTTP-UPDATED",
+                        "order_id": "ORD-HTTP-UPDATED",
+                        "reason": "Corrected customer profile",
+                        "communication_status": "NOTIFIED",
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="PATCH",
+            )
+            with urlopen(patch_req) as resp:
+                self.assertEqual(resp.status, 200)
+                patched = json.loads(resp.read())
+                self.assertEqual(patched["refund"]["customer_id"], "CUST-HTTP-UPDATED")
+                self.assertEqual(patched["refund"]["communication_status"], "NOTIFIED")
+                self.assertEqual(patched["state"]["ledger_entries"][0]["customer_id"], "CUST-HTTP-UPDATED")
+                self.assertEqual(patched["state"]["provider_settlements"][0]["customer_id"], "CUST-HTTP-UPDATED")
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_idempotency_conflict_and_missing_ledger_recovery(self) -> None:
+        conn = get_connection(self.db_path)
+        init_schema(conn)
+        try:
+            submit_refund(
+                conn,
+                {
+                    "order_id": "ORD-CONF-1",
+                    "customer_id": "CUST-CONF-1",
+                    "amount": "45.00",
+                    "currency": "USD",
+                    "idempotency_key": "idem-conf-1",
+                },
+                enforce_idempotency=True,
+            )
+            with self.assertRaises(IdempotencyConflictError):
+                submit_refund(
+                    conn,
+                    {
+                        "order_id": "ORD-CONF-1",
+                        "customer_id": "CUST-CONF-2",
+                        "amount": "45.00",
+                        "currency": "USD",
+                        "idempotency_key": "idem-conf-1",
+                    },
+                    enforce_idempotency=True,
+                )
+        finally:
+            conn.close()
+
+        # Verify /api/recover resolves unrecorded payout in baseline
+        reset_and_seed_synthetic(db_path=self.db_path, include_buggy_baseline=True)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(self.db_path))
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            req = Request(
+                f"http://127.0.0.1:{port}/api/recover",
+                data=json.dumps({"refund_id": "REF-SYN-004", "provider_tx_id": "PTX-SYN-1004"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(req) as resp:
+                self.assertEqual(resp.status, 200)
+                body = json.loads(resp.read())
+                self.assertTrue(body["recovered"])
+                self.assertEqual(body["state"]["reconciliation"]["discrepancy_usd"], "250.00")
+                causes = [b["cause"] for b in body["state"]["reconciliation"]["breakdown"]]
+                self.assertEqual(causes, ["DUPLICATE_PROVIDER_PAYOUT"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_loadgen_under_failures_safe_mode_and_dry_run_clawback(self) -> None:
+        safe_result = run_load_scenario(total_refunds=15, safe_mode=True)
+        self.assertTrue(safe_result["reconciliation"]["reconciled_clean"])
+        self.assertEqual(safe_result["reconciliation"]["discrepancy_usd"], "0.00")
+        self.assertEqual(safe_result["reconciliation"]["provider_tx_count"], 15)
+        self.assertEqual(safe_result["reconciliation"]["ledger_entry_count"], 15)
+
+        preview = build_clawback_preview()
+        self.assertTrue(preview["dry_run_only"])
 
 
 if __name__ == "__main__":

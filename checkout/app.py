@@ -12,17 +12,22 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ledger.db import BASE_DIR, DEFAULT_DB_PATH, DEFAULT_FX_PATH, get_connection, init_schema, reset_and_seed_synthetic, utc_now
-from ledger.fx import load_fx_rates, to_cents
+from ledger.fx import convert_cents_to_usd, load_fx_rates, to_cents
 from ledger.reconcile import reconcile_from_db
 from worker.worker_pool import DEFAULT_LOG_PATH, process_queue_with_four_workers
 
 VALID_CURRENCIES = {"USD", "EUR", "GBP"}
 VALID_FAULT_MODES = {"normal", "slow", "transient_fail", "timeout_after_charge", "crash_after_charge", "force_fail"}
+VALID_COMM_STATUSES = {"PENDING", "NOTIFIED", "RESOLVED", "DISPUTED"}
 UI_DIR = BASE_DIR / "docs"
 
 
 class ValidationError(ValueError):
     """Raised when a refund request fails Checkout API validation."""
+
+
+class IdempotencyConflictError(ValueError):
+    """Raised when an idempotency_key is reused with different refund details."""
 
 
 def validate_refund_payload(payload: dict) -> dict:
@@ -69,6 +74,19 @@ def validate_refund_payload(payload: dict) -> dict:
     }
 
 
+def _assert_matching_payload(existing: sqlite3.Row, cleaned: dict) -> None:
+    """Reject idempotency key reuse when core customer/order/amount details differ."""
+    if (
+        existing["order_id"] != cleaned["order_id"]
+        or existing["customer_id"] != cleaned["customer_id"]
+        or existing["amount_cents"] != cleaned["amount_cents"]
+        or existing["currency"] != cleaned["currency"]
+    ):
+        raise IdempotencyConflictError(
+            f"Idempotency key '{cleaned['idempotency_key']}' is already bound to {existing['customer_id']} / {existing['order_id']}. Use a new key for updated customer details or edit the existing record."
+        )
+
+
 def submit_refund(
     conn: sqlite3.Connection,
     payload: dict,
@@ -78,8 +96,9 @@ def submit_refund(
 ) -> tuple[dict, int]:
     """Validate and enqueue a refund request.
 
-    In `enforce_idempotency=True`, duplicate requests with the same `idempotency_key`
-    return the existing refund record without enqueueing a duplicate payout.
+    In `enforce_idempotency=True`, duplicate requests with identical payload and
+    `idempotency_key` return the existing refund record without enqueueing a duplicate payout.
+    Reusing the same key with changed customer/order/amount raises IdempotencyConflictError.
     """
     cleaned = validate_refund_payload(payload)
     now = utc_now()
@@ -90,6 +109,7 @@ def submit_refund(
             (cleaned["idempotency_key"],),
         ).fetchone()
         if existing is not None:
+            _assert_matching_payload(existing, cleaned)
             return {"refund": dict(existing), "deduplicated": True}, HTTPStatus.OK
 
     refund_id = f"REF-{uuid.uuid4().hex[:8].upper()}"
@@ -133,6 +153,7 @@ def submit_refund(
             (cleaned["idempotency_key"],),
         ).fetchone()
         if existing is not None:
+            _assert_matching_payload(existing, cleaned)
             return {"refund": dict(existing), "deduplicated": True}, HTTPStatus.OK
         raise
     except Exception:
@@ -141,6 +162,106 @@ def submit_refund(
 
     created = dict(conn.execute("SELECT * FROM refund_requests WHERE id = ?", (refund_id,)).fetchone())
     return {"refund": created, "deduplicated": False}, HTTPStatus.CREATED
+
+
+def update_refund_customer(conn: sqlite3.Connection, refund_id: str, payload: dict) -> dict:
+    """Update editable customer/order/communication metadata across related tables atomically."""
+    if not isinstance(payload, dict):
+        raise ValidationError("JSON object body is required")
+
+    existing = conn.execute("SELECT * FROM refund_requests WHERE id = ?", (refund_id,)).fetchone()
+    if existing is None:
+        raise KeyError(f"Refund '{refund_id}' not found")
+
+    customer_id = str(payload.get("customer_id") if "customer_id" in payload else existing["customer_id"]).strip()
+    order_id = str(payload.get("order_id") if "order_id" in payload else existing["order_id"]).strip()
+    reason = str(payload.get("reason") if "reason" in payload else existing["reason"]).strip()[:200]
+    comm_status = str(payload.get("communication_status") if "communication_status" in payload else existing["communication_status"]).strip().upper()
+
+    if not customer_id:
+        raise ValidationError("customer_id cannot be empty")
+    if not order_id:
+        raise ValidationError("order_id cannot be empty")
+    if comm_status not in VALID_COMM_STATUSES:
+        raise ValidationError(f"Unsupported communication_status '{comm_status}'")
+
+    now = utc_now()
+    conn.execute("BEGIN IMMEDIATE;")
+    try:
+        conn.execute(
+            """
+            UPDATE refund_requests
+            SET customer_id = ?, order_id = ?, reason = ?, communication_status = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (customer_id, order_id, reason, comm_status, now, refund_id),
+        )
+        conn.execute("UPDATE ledger_entries SET customer_id = ? WHERE refund_id = ?", (customer_id, refund_id))
+        conn.execute("UPDATE provider_settlements SET customer_id = ? WHERE refund_id = ?", (customer_id, refund_id))
+        conn.execute("UPDATE provider_charges SET customer_id = ? WHERE refund_id = ?", (customer_id, refund_id))
+        conn.execute(
+            "INSERT INTO worker_events (worker_id, refund_id, event_type, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("operator", refund_id, "CUSTOMER_UPDATED", f"Updated customer={customer_id}, order={order_id}, comm={comm_status}", now),
+        )
+        conn.execute("COMMIT;")
+    except Exception:
+        conn.execute("ROLLBACK;")
+        raise
+
+    return dict(conn.execute("SELECT * FROM refund_requests WHERE id = ?", (refund_id,)).fetchone())
+
+
+def recover_unrecorded_payout(conn: sqlite3.Connection, refund_id: str, provider_tx_id: str) -> dict:
+    """Safely record an unrecorded provider payout into `ledger_entries` after verification."""
+    stl = conn.execute(
+        "SELECT * FROM provider_settlements WHERE refund_id = ? AND provider_tx_id = ?",
+        (refund_id, provider_tx_id),
+    ).fetchone()
+    if stl is None:
+        raise KeyError(f"Settlement {provider_tx_id} for refund {refund_id} not found")
+
+    rates = load_fx_rates(DEFAULT_FX_PATH)
+    now = utc_now()
+    conn.execute("BEGIN IMMEDIATE;")
+    try:
+        already = conn.execute(
+            "SELECT * FROM ledger_entries WHERE provider_tx_id = ?",
+            (provider_tx_id,),
+        ).fetchone()
+        if already is None:
+            usd_cents, rate_str = convert_cents_to_usd(stl["amount_cents"], stl["currency"], rates)
+            conn.execute(
+                """
+                INSERT INTO ledger_entries
+                (entry_id, refund_id, customer_id, provider_tx_id, amount_cents, currency, usd_amount_cents, fx_rate, recorded_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"LED-{uuid.uuid4().hex[:10].upper()}",
+                    refund_id,
+                    stl["customer_id"],
+                    provider_tx_id,
+                    stl["amount_cents"],
+                    stl["currency"],
+                    usd_cents,
+                    rate_str,
+                    now,
+                ),
+            )
+        conn.execute(
+            "UPDATE refund_requests SET status = 'SUCCEEDED', provider_tx_id = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+            (provider_tx_id, now, refund_id),
+        )
+        conn.execute(
+            "INSERT INTO worker_events (worker_id, refund_id, event_type, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("recovery-engine", refund_id, "LEDGER_RECOVERED", f"Backfilled missing ledger entry for verified settlement {provider_tx_id}", now),
+        )
+        conn.execute("COMMIT;")
+    except Exception:
+        conn.execute("ROLLBACK;")
+        raise
+
+    return {"recovered": True, "refund_id": refund_id, "provider_tx_id": provider_tx_id}
 
 
 def get_system_state(db_path: Path | str = DEFAULT_DB_PATH) -> dict:
@@ -180,6 +301,7 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
             raw = json.dumps(body, indent=2).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -188,6 +310,21 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length) if length > 0 else b"{}"
             return json.loads(raw.decode("utf-8"))
+
+        def _handle_customer_update(self, refund_id: str, body: dict) -> None:
+            conn = get_connection(db_path)
+            try:
+                init_schema(conn)
+                updated = update_refund_customer(conn, refund_id, body)
+            except KeyError as exc:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                return
+            except ValidationError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            finally:
+                conn.close()
+            self._send_json(HTTPStatus.OK, {"refund": updated, "updated": True, "state": get_system_state(db_path)})
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -215,9 +352,23 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
             data = target.read_bytes()
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+
+        def do_PATCH(self) -> None:
+            parsed = urlparse(self.path)
+            if not parsed.path.startswith("/api/refunds/"):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found"})
+                return
+            refund_id = parsed.path[len("/api/refunds/"):].strip("/")
+            try:
+                body = self._read_json()
+            except Exception:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON payload"})
+                return
+            self._handle_customer_update(refund_id, body)
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
@@ -225,6 +376,11 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
                 body = self._read_json()
             except Exception:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON payload"})
+                return
+
+            if parsed.path.startswith("/api/refunds/") and parsed.path.endswith("/update"):
+                refund_id = parsed.path[len("/api/refunds/"):-len("/update")].strip("/")
+                self._handle_customer_update(refund_id, body)
                 return
 
             if parsed.path == "/api/refunds":
@@ -239,6 +395,9 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
                         enforce_idempotency=safe_mode,
                         duplicate_queue_bug=bool(body.get("duplicate_queue_bug", False) and not safe_mode),
                     )
+                except IdempotencyConflictError as exc:
+                    self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+                    return
                 except ValidationError as exc:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                     return
@@ -248,7 +407,35 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
                 worker_summary = None
                 if process_now:
                     worker_summary = process_queue_with_four_workers(db_path, safe_mode=safe_mode, log_path=DEFAULT_LOG_PATH)
+                    conn2 = get_connection(db_path)
+                    try:
+                        refreshed = conn2.execute(
+                            "SELECT * FROM refund_requests WHERE id = ?",
+                            (res["refund"]["id"],),
+                        ).fetchone()
+                        if refreshed is not None:
+                            res["refund"] = dict(refreshed)
+                    finally:
+                        conn2.close()
                 self._send_json(status, {**res, "worker_summary": worker_summary, "state": get_system_state(db_path)})
+                return
+
+            if parsed.path == "/api/recover":
+                refund_id = str(body.get("refund_id") or "").strip()
+                provider_tx_id = str(body.get("provider_tx_id") or "").strip()
+                if not refund_id or not provider_tx_id:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "refund_id and provider_tx_id are required"})
+                    return
+                conn = get_connection(db_path)
+                try:
+                    init_schema(conn)
+                    res = recover_unrecorded_payout(conn, refund_id, provider_tx_id)
+                except KeyError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                    return
+                finally:
+                    conn.close()
+                self._send_json(HTTPStatus.OK, {**res, "state": get_system_state(db_path)})
                 return
 
             if parsed.path == "/api/process-queue":
