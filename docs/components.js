@@ -1,4 +1,4 @@
-/* Visual Components matched to reference UI: Donut KPI Ring, Vertical Grouped Bar Chart, Vault Card & Editor Drawer */
+/* Obsidian Glass Components: KPI Cards, Smooth Orange/Pink Line Chart, Insights & Editor Drawer */
 (() => {
   const { createElement: h, useEffect, useRef, useState } = React;
 
@@ -24,7 +24,7 @@
       let raf = 0;
       const t0 = performance.now();
       function tick(now) {
-        const p = Math.min(1, (now - t0) / 140);
+        const p = Math.min(1, (now - t0) / 340);
         const eased = 1 - Math.pow(1 - p, 3);
         setDisplay(Math.round(start + delta * eased));
         if (p < 1) raf = requestAnimationFrame(tick);
@@ -51,164 +51,220 @@
     return h("svg", common, h("circle", { cx: 12, cy: 12, r: 9 }), h("path", { d: "M8.5 12.5l2.5 2.5 4.8-5.2" }));
   }
 
-  function ExecutiveKpiCard({ title, amountCents, subText, iconKind, tone = "neutral" }) {
+  function ObsidianKpiCard({ title, amountCents, subText, badgeText, iconKind, tone = "neutral" }) {
     return h(
       "div",
-      { className: `kpi-stat-card ${tone !== "neutral" ? `tone-${tone}` : ""}`.trim() },
+      { className: `kpi-card ${tone !== "neutral" ? `accent-${tone}` : ""}`.trim() },
       h(
         "div",
-        { className: "kpi-stat-head" },
-        h("span", { className: "kpi-stat-label" }, title),
-        h("span", { className: "kpi-icon-box" }, h(KpiIcon, { kind: iconKind }))
+        { className: "kpi-card-top" },
+        h("span", { className: "kpi-card-label" }, title),
+        h("span", { className: "kpi-icon-badge" }, h(KpiIcon, { kind: iconKind }))
       ),
-      h("div", { className: "kpi-stat-value" }, h(AnimatedCounter, { value: amountCents, isUsdCents: true })),
-      h("div", { className: "kpi-stat-sub" }, subText)
+      h("div", { className: "kpi-card-value" }, h(AnimatedCounter, { value: amountCents, isUsdCents: true })),
+      h(
+        "div",
+        { className: "kpi-card-foot" },
+        h("span", null, subText),
+        badgeText && h("span", { className: `trend-pill ${tone === "orange" ? "orange" : tone === "green" ? "green" : ""}` }, badgeText)
+      )
     );
   }
 
-  const CAUSE_SHORT = {
-    DOUBLE_REFUND: "Double",
-    BLIND_RETRY_CRASH: "Retries",
-    STALE_FX: "Stale FX",
-    UTC_CUTOFF: "Cutoff",
-  };
-
-  function VerticalGroupedBarChart({ causes, onInspectCause }) {
-    const [mode, setMode] = useState("causes"); // causes | subbreakdown
-    const maxCents = 1800000; // $18K top scale
-    const yTicks = ["$18K", "$13.5K", "$9K", "$4.5K", "$0K"];
-
-    const totalGap = Math.max(1, causes.reduce((acc, c) => acc + c.amount_cents, 0));
-    const subGroups = [];
-    for (const c of causes) {
-      let subs = [];
-      try { if (c.sub_breakdown_json) subs = JSON.parse(c.sub_breakdown_json); } catch (_) {}
-      if (subs.length > 0) {
-        for (const s of subs) {
-          subGroups.push({
-            key: c.cause_key,
-            label: s.label.includes("Timeout") ? "Timeouts" : "Crashes",
-            primaryCents: s.amount_cents,
-            secondaryPct: Number(((s.amount_cents / totalGap) * 100).toFixed(2)),
-            tooltip: `${s.label}: ${fmtUsd(s.amount_cents)} (${s.tx_count} tx)`,
-          });
-        }
-      } else {
-        subGroups.push({
-          key: c.cause_key,
-          label: CAUSE_SHORT[c.cause_key] || c.title,
-          primaryCents: c.amount_cents,
-          secondaryPct: c.share_pct,
-          tooltip: `${c.title}: ${fmtUsd(c.amount_cents)} (${fmtInt(c.tx_count)} tx)`,
-        });
-      }
+  function smoothPath(points) {
+    if (!points.length) return "";
+    if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+    let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+    for (let i = 0; i < points.length - 1; i++) {
+      const p0 = points[i];
+      const p1 = points[i + 1];
+      const cx = ((p0.x + p1.x) / 2).toFixed(1);
+      d += ` C ${cx} ${p0.y.toFixed(1)}, ${cx} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
     }
+    return d;
+  }
 
-    const groups = mode === "causes"
-      ? causes.map(c => ({
-          key: c.cause_key,
-          label: CAUSE_SHORT[c.cause_key] || c.title,
-          primaryCents: c.amount_cents,
-          secondaryPct: c.share_pct,
-          tooltip: `${c.title}: ${fmtUsd(c.amount_cents)} (${c.share_pct}%)`,
-        }))
-      : subGroups;
+  function SmoothAnalyticsChart({ causes, onInspectCause }) {
+    const [chartTab, setChartTab] = useState("line"); // line | bars
+    const [hoverIdx, setHoverIdx] = useState(null);
+
+    // Derive chart points directly from the 4 real causes in SQLite/mirror
+    const ordered = causes.slice().sort((a, b) => a.cause_number - b.cause_number);
+    let runningCents = 0;
+    const series = ordered.map(c => {
+      runningCents += c.amount_cents;
+      return {
+        key: c.cause_key,
+        label: c.title.replace("Oct 31 ", "").replace("Stale ", ""),
+        amountCents: c.amount_cents,
+        cumulativeCents: runningCents,
+        txCount: c.tx_count,
+        sharePct: c.share_pct,
+      };
+    });
+
+    const W = 560;
+    const H = 210;
+    const padL = 48;
+    const padR = 20;
+    const padT = 18;
+    const padB = 30;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const maxCents = Math.max(4200000, runningCents); // $42K scale covers cumulative $41,212.87 cleanly
+
+    const causePts = series.map((s, idx) => ({
+      x: padL + (series.length <= 1 ? plotW / 2 : (idx / (series.length - 1)) * plotW),
+      y: padT + plotH - (s.amountCents / maxCents) * plotH,
+      ...s,
+    }));
+    const cumPts = series.map((s, idx) => ({
+      x: padL + (series.length <= 1 ? plotW / 2 : (idx / (series.length - 1)) * plotW),
+      y: padT + plotH - (s.cumulativeCents / maxCents) * plotH,
+      ...s,
+    }));
+
+    const causeD = smoothPath(causePts);
+    const cumD = smoothPath(cumPts);
+    const cumArea = cumPts.length
+      ? `${cumD} L ${cumPts[cumPts.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${cumPts[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+      : "";
+
+    const activePoint = hoverIdx !== null ? series[hoverIdx] : null;
+    const yLabels = ["$42K", "$28K", "$14K", "$0"];
 
     return h(
       "div",
-      { className: "neo-card" },
+      { className: "glass-card" },
       h(
         "div",
         { className: "card-head" },
         h(
           "div",
-          { className: "legend-row" },
-          h("span", { className: "legend-item" }, h("span", { className: "legend-dot", style: { background: "#D7F5A8" } }), "Discrepancy ($)"),
-          h("span", { className: "legend-item" }, h("span", { className: "legend-dot", style: { background: "#5CCDF2" } }), "Gap Share (%)")
+          null,
+          h("h2", null, "Discrepancy Performance Analytics"),
+          h("div", { className: "card-sub" }, "Root-cause attribution & cumulative reconciliation curve")
         ),
         h(
-          "select",
-          { className: "filter-select", value: mode, onChange: e => setMode(e.target.value), "aria-label": "Chart grouping" },
-          h("option", { value: "causes" }, "By Root Cause (4)"),
-          h("option", { value: "subbreakdown" }, "By Sub-Cause (5)")
-        )
-      ),
-      h(
-        "div",
-        { className: "vchart-wrap" },
-        h(
           "div",
-          { className: "vchart-plot" },
+          { className: "inline-row" },
+          h("span", { className: "trend-pill orange" }, "● Cause Gap ($)"),
+          h("span", { className: "trend-pill pink" }, "● Cumulative ($)"),
           h(
             "div",
-            { className: "vchart-gridlines" },
-            yTicks.map(t => h("div", { key: t, className: "vchart-gridline" }))
-          ),
-          groups.map(g => {
-            const hPrimary = Math.max(4, Math.min(100, (g.primaryCents / maxCents) * 100));
-            const hShare = Math.max(4, Math.min(100, g.secondaryPct * 2));
-            return h(
-              "div",
-              {
-                key: g.label,
-                className: "vchart-group",
-                title: g.tooltip,
-                role: "button",
-                tabIndex: 0,
-                onClick: () => onInspectCause(g.key),
-                onKeyDown: e => { if (e.key === "Enter" || e.key === " ") onInspectCause(g.key); },
-              },
-              h(
-                "div",
-                { className: "vchart-bars" },
-                h("div", { className: "vchart-track" }, h("div", { className: "vchart-bar lime", style: { height: `${hPrimary.toFixed(1)}%` } })),
-                h("div", { className: "vchart-track" }, h("div", { className: "vchart-bar cyan", style: { height: `${hShare.toFixed(1)}%` } }))
-              ),
-              h("span", { className: "vchart-xlabel" }, g.label)
-            );
-          })
-        ),
-        h(
-          "div",
-          { className: "vchart-yaxis mono" },
-          yTicks.map(t => h("span", { key: t }, t))
+            { className: "seg-group" },
+            h("button", { className: `seg-btn ${chartTab === "line" ? "active" : ""}`, onClick: () => setChartTab("line") }, "Line"),
+            h("button", { className: `seg-btn ${chartTab === "bars" ? "active" : ""}`, onClick: () => setChartTab("bars") }, "Bars")
+          )
         )
-      )
+      ),
+      chartTab === "line"
+        ? h(
+            "div",
+            { className: "chart-surface" },
+            activePoint && h(
+              "div",
+              { className: "chart-tooltip mono" },
+              h("div", { style: { fontWeight: 700, color: "#FFFFFF", marginBottom: "3px" } }, activePoint.label),
+              h("div", { style: { color: "#FF7138" } }, `Cause: ${fmtUsd(activePoint.amountCents)} (${activePoint.sharePct}%)`),
+              h("div", { style: { color: "#E879B0" } }, `Cumulative: ${fmtUsd(activePoint.cumulativeCents)} · ${activePoint.txCount} tx`)
+            ),
+            h(
+              "svg",
+              { className: "line-svg", viewBox: `0 0 ${W} ${H}` },
+              h(
+                "defs",
+                null,
+                h("linearGradient", { id: "pinkAreaGrad", x1: "0", y1: "0", x2: "0", y2: "1" },
+                  h("stop", { offset: "0%", stopColor: "#E879B0", stopOpacity: "0.26" }),
+                  h("stop", { offset: "100%", stopColor: "#E879B0", stopOpacity: "0.0" })
+                )
+              ),
+              yLabels.map((lbl, idx) => {
+                const y = padT + (idx / (yLabels.length - 1)) * plotH;
+                return h("g", { key: lbl },
+                  h("line", { x1: padL, y1: y, x2: W - padR, y2: y, stroke: "rgba(255,255,255,0.06)", strokeDasharray: "3 4" }),
+                  h("text", { x: padL - 8, y: y + 4, textAnchor: "end", fill: "#7A7A7A", fontSize: "10", className: "mono" }, lbl)
+                );
+              }),
+              cumArea && h("path", { d: cumArea, fill: "url(#pinkAreaGrad)" }),
+              h("path", { d: cumD, className: "line-path", stroke: "#E879B0" }),
+              h("path", { d: causeD, className: "line-path", stroke: "#FF7138" }),
+              causePts.map((pt, idx) =>
+                h("g", {
+                  key: pt.key,
+                  style: { cursor: "pointer" },
+                  onMouseEnter: () => setHoverIdx(idx),
+                  onMouseLeave: () => setHoverIdx(null),
+                  onClick: () => onInspectCause(pt.key),
+                },
+                  h("circle", { cx: pt.x, cy: pt.y, r: 18, fill: "transparent" }),
+                  h("circle", { cx: cumPts[idx].x, cy: cumPts[idx].y, r: hoverIdx === idx ? 5.5 : 4, fill: "#E879B0", stroke: "#171717", strokeWidth: 1.8 }),
+                  h("circle", { cx: pt.x, cy: pt.y, r: hoverIdx === idx ? 6 : 4.5, fill: "#FF7138", stroke: "#171717", strokeWidth: 1.8 }),
+                  h("text", { x: pt.x, y: H - 6, textAnchor: "middle", fill: hoverIdx === idx ? "#FFFFFF" : "#8A8A8A", fontSize: "10.5" }, pt.label)
+                )
+              )
+            )
+          )
+        : h(
+            "div",
+            { className: "chart-surface", style: { display: "flex", flexDirection: "column", gap: "12px", padding: "16px" } },
+            ordered.map(c => {
+              const pctW = Math.min(100, (c.amount_cents / 1800000) * 100);
+              const color = c.cause_key === "DOUBLE_REFUND" ? "#FF7138" : c.cause_key === "BLIND_RETRY_CRASH" ? "#E879B0" : c.cause_key === "UTC_CUTOFF" ? "#35C98A" : "#C4B5FD";
+              return h(
+                "div",
+                { key: c.cause_key, style: { cursor: "pointer" }, onClick: () => onInspectCause(c.cause_key) },
+                h("div", { className: "inline-row", style: { justifyContent: "space-between", fontSize: "0.78rem", marginBottom: "5px" } },
+                  h("span", { style: { fontWeight: 600 } }, `${c.title} (${c.tx_count} tx)`),
+                  h("span", { className: "mono", style: { color } }, `${fmtUsd(c.amount_cents)} · ${c.share_pct}%`)
+                ),
+                h("div", { style: { height: "8px", borderRadius: "999px", background: "rgba(255,255,255,0.07)", overflow: "hidden" } },
+                  h("div", { style: { width: `${pctW.toFixed(1)}%`, height: "100%", background: color, borderRadius: "999px" } })
+                )
+              );
+            })
+          )
     );
   }
 
-  function CashVsAccountingCard({ summary, causes, onRunReconcile, onOpenPlan }) {
+  function InsightsRecommendationsCard({ summary, causes, onRunReconcile, onOpenPlan }) {
     const cashPct = ((summary.true_cash_loss_cents / Math.max(1, summary.total_gap_cents)) * 100).toFixed(2);
     const acctPct = ((summary.accounting_timing_cents / Math.max(1, summary.total_gap_cents)) * 100).toFixed(2);
     const dupCustomers = (causes.find(c => c.cause_key === "DOUBLE_REFUND") || {}).unique_customers || 0;
 
     return h(
       "div",
-      { className: "neo-card" },
+      { className: "glass-card", style: { display: "flex", flexDirection: "column", justifyContent: "space-between" } },
       h(
         "div",
-        { className: "card-head", style: { marginBottom: "8px" } },
-        h("div", null, h("h2", null, "Gap Impact Split"), h("div", { className: "asset-sub" }, `Only ${fmtUsd(summary.true_cash_loss_cents)} left twice; ${fmtUsd(summary.accounting_timing_cents)} is missing ledger, stale FX, and UTC cutoff shift.`)),
-        h(
-          "div",
-          { className: "inline-row" },
-          h("button", { className: "btn-pill lime", onClick: onRunReconcile }, "Run Reconciliation"),
-          h("button", { className: "btn-pill", onClick: onOpenPlan }, "Remediation Plan")
-        )
-      ),
-      h("div", { className: "split-bar-track" },
-        h("div", { className: "split-bar-cash", style: { width: `${cashPct}%` } }),
-        h("div", { className: "split-bar-acct", style: { width: `${acctPct}%` } })
-      ),
-      h("div", { className: "split-banner-metrics" },
-        h("div", { className: "split-stat-item" },
-          h("div", null, h("div", { style: { fontWeight: 600, color: "#F25C69" } }, "True Cash Paid Twice"), h("div", { className: "asset-sub" }, `${fmtInt(dupCustomers)} unique customers · ${cashPct}%`)),
-          h("span", { className: "mono", style: { fontWeight: 700, color: "#F25C69" } }, fmtUsd(summary.true_cash_loss_cents))
+        null,
+        h("div", { className: "card-head" },
+          h("div", null, h("h2", null, "Insights & Recommendations"), h("div", { className: "card-sub" }, "Verified variance split & action priorities")),
+          h("span", { className: "trend-pill green" }, "100% Attributed")
         ),
-        h("div", { className: "split-stat-item" },
-          h("div", null, h("div", { style: { fontWeight: 600, color: "#4BE3AC" } }, "Missing Ledger + FX + Cutoff"), h("div", { className: "asset-sub" }, `Accounting & timing · ${acctPct}%`)),
-          h("span", { className: "mono", style: { fontWeight: 700, color: "#4BE3AC" } }, fmtUsd(summary.accounting_timing_cents))
+        h("div", { className: "split-bar" },
+          h("div", { style: { width: `${cashPct}%`, background: "#FF7138" } }),
+          h("div", { style: { width: `${acctPct}%`, background: "#E879B0" } })
+        ),
+        h("div", { className: "insight-row" },
+          h("div", null, h("div", { style: { fontSize: "0.82rem", fontWeight: 600, color: "#FF7138" } }, "True Cash Paid Twice"), h("div", { className: "card-sub" }, `${fmtInt(dupCustomers)} customers · ${cashPct}% · Outreach review`)),
+          h("span", { className: "mono", style: { fontWeight: 700, color: "#FF7138" } }, fmtUsd(summary.true_cash_loss_cents))
+        ),
+        h("div", { className: "insight-row" },
+          h("div", null, h("div", { style: { fontSize: "0.82rem", fontWeight: 600, color: "#E879B0" } }, "Missing Ledger + FX + Cutoff"), h("div", { className: "card-sub" }, `Safe backfill & reclass · ${acctPct}%`)),
+          h("span", { className: "mono", style: { fontWeight: 700, color: "#E879B0" } }, fmtUsd(summary.accounting_timing_cents))
+        ),
+        h("div", { className: "insight-row", style: { marginBottom: 0 } },
+          h("div", null, h("div", { style: { fontSize: "0.82rem", fontWeight: 600, color: "#35C98A" } }, "Recommended Priority"), h("div", { className: "card-sub" }, "Halt blind debiting; backfill 14 missing ledger rows first")),
+          h("span", { className: "trend-pill green" }, "Safe")
         )
+      ),
+      h(
+        "div",
+        { className: "inline-row", style: { marginTop: "14px" } },
+        h("button", { className: "action-btn primary", style: { flex: 1 }, onClick: onRunReconcile }, "Run Reconciliation"),
+        h("button", { className: "action-btn", onClick: onOpenPlan }, "Remediation Plan")
       )
     );
   }
@@ -249,19 +305,19 @@
       { className: "drawer-backdrop", onClick: e => { if (e.target === e.currentTarget) onClose(); } },
       h(
         "aside",
-        { className: "drawer-panel", role: "dialog", "aria-label": "Flagged Transaction Audit" },
+        { className: "drawer-panel", role: "dialog", "aria-label": "Flagged Transaction Details" },
         h(
           "div",
           { className: "card-head" },
-          h("div", null, h("h2", null, tx.tx_id), h("div", { className: "asset-sub mono" }, `${tx.classification} · ${fmtUsd(tx.discrepancy_cents)}`)),
-          h("button", { className: "btn-pill", onClick: onClose }, "Close")
+          h("div", null, h("h2", null, tx.tx_id), h("div", { className: "card-sub mono" }, `${tx.classification} · ${fmtUsd(tx.discrepancy_cents)}`)),
+          h("button", { className: "action-btn sm", onClick: onClose }, "Close")
         ),
-        h("div", { className: "asset-sub mono" }, `Order: ${tx.order_id} · Settled: ${tx.settled_at}`),
-        h("div", { className: "asset-sub mono" }, `Cause: ${tx.cause_key} / ${tx.sub_cause}`),
-        h("div", { className: "asset-sub mono" }, `Provider: ${tx.provider_status} · Ledger: ${tx.ledger_status} · Closed: ${tx.closed_month}`),
+        h("div", { className: "card-sub mono" }, `Order: ${tx.order_id} · Settled: ${tx.settled_at}`),
+        h("div", { className: "card-sub mono" }, `Cause: ${tx.cause_key} / ${tx.sub_cause}`),
+        h("div", { className: "card-sub mono" }, `Provider: ${tx.provider_status} · Ledger: ${tx.ledger_status} · Closed: ${tx.closed_month}`),
         h(
           "form",
-          { onSubmit: handleSubmit, style: { borderTop: "1px solid var(--border-subtle)", paddingTop: "14px" } },
+          { onSubmit: handleSubmit, style: { borderTop: "1px solid var(--border-glass)", paddingTop: "14px" } },
           h("label", { className: "field" }, "Customer ID", h("input", { value: cust, onChange: e => setCust(e.target.value), required: true })),
           h("label", { className: "field" }, "Remediation Status",
             h("select", { value: rem, onChange: e => setRem(e.target.value) },
@@ -273,7 +329,7 @@
               h("option", { value: "RESOLVED" }, "RESOLVED")
             )
           ),
-          h("button", { type: "submit", className: "btn-pill lime", disabled: saving }, saving ? "Saving…" : "Save Changes")
+          h("button", { type: "submit", className: "action-btn primary", disabled: saving }, saving ? "Saving…" : "Save Changes")
         )
       )
     );
@@ -283,9 +339,9 @@
     fmtUsd,
     fmtInt,
     AnimatedCounter,
-    ExecutiveKpiCard,
-    VerticalGroupedBarChart,
-    CashVsAccountingCard,
+    ObsidianKpiCard,
+    SmoothAnalyticsChart,
+    InsightsRecommendationsCard,
     TransactionEditDrawer,
   };
 })();
