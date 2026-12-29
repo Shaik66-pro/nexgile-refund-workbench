@@ -37,48 +37,32 @@
     return h("span", { className: "mono" }, isUsdCents ? fmtUsd(display) : fmtInt(display));
   }
 
-  function DonutKpiCard({ title, amountCents, subText, badgeText, badgeKind = "mint", pct = 97, ringColor = "#D7F5A8" }) {
-    const r = 30;
-    const c = 2 * Math.PI * r;
-    const offset = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
+  function KpiIcon({ kind }) {
+    const common = { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round" };
+    if (kind === "bank") {
+      return h("svg", common, h("path", { d: "M3 10h18" }), h("path", { d: "M5 10v8" }), h("path", { d: "M9 10v8" }), h("path", { d: "M15 10v8" }), h("path", { d: "M19 10v8" }), h("path", { d: "M3 20h18" }), h("path", { d: "M12 3l9 5H3l9-5z" }));
+    }
+    if (kind === "ledger") {
+      return h("svg", common, h("path", { d: "M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21V5.5z" }), h("path", { d: "M9 8h6" }), h("path", { d: "M9 12h4" }));
+    }
+    if (kind === "alert") {
+      return h("svg", common, h("path", { d: "M10.3 3.9L1.8 18.5A2 2 0 0 0 3.5 21.5h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" }), h("path", { d: "M12 9v5" }), h("circle", { cx: 12, cy: 17.2, r: 0.7, fill: "currentColor" }));
+    }
+    return h("svg", common, h("circle", { cx: 12, cy: 12, r: 9 }), h("path", { d: "M8.5 12.5l2.5 2.5 4.8-5.2" }));
+  }
 
+  function ExecutiveKpiCard({ title, amountCents, subText, iconKind, tone = "neutral" }) {
     return h(
       "div",
-      { className: "neo-card kpi-donut-card" },
+      { className: `kpi-stat-card ${tone !== "neutral" ? `tone-${tone}` : ""}`.trim() },
       h(
         "div",
-        { className: "kpi-meta-col" },
-        h("div", { className: "kpi-title" }, title),
-        h("div", { className: "kpi-figure" }, h(AnimatedCounter, { value: amountCents, isUsdCents: true })),
-        h(
-          "div",
-          { className: "kpi-sub-row" },
-          h("span", { className: "mono" }, subText),
-          h("span", { className: `pill pill-${badgeKind}` }, badgeText)
-        )
+        { className: "kpi-stat-head" },
+        h("span", { className: "kpi-stat-label" }, title),
+        h("span", { className: "kpi-icon-box" }, h(KpiIcon, { kind: iconKind }))
       ),
-      h(
-        "div",
-        { className: "donut-wrap" },
-        h(
-          "svg",
-          { className: "donut-svg", viewBox: "0 0 78 78" },
-          h("circle", { cx: 39, cy: 39, r, fill: "none", stroke: "rgba(255,255,255,0.08)", strokeWidth: 8 }),
-          h("circle", {
-            cx: 39,
-            cy: 39,
-            r,
-            fill: "none",
-            stroke: ringColor,
-            strokeWidth: 8,
-            strokeLinecap: "round",
-            strokeDasharray: c,
-            strokeDashoffset: offset,
-            style: { transition: "stroke-dashoffset 450ms ease", filter: `drop-shadow(0 0 6px ${ringColor}66)` },
-          })
-        ),
-        h("span", { className: "donut-label mono" }, `${pct}%`)
-      )
+      h("div", { className: "kpi-stat-value" }, h(AnimatedCounter, { value: amountCents, isUsdCents: true })),
+      h("div", { className: "kpi-stat-sub" }, subText)
     );
   }
 
@@ -193,28 +177,39 @@
     );
   }
 
-  function SafetyVaultCard({ summary, onRunReconcile, onOpenSafety }) {
+  function CashVsAccountingCard({ summary, causes, onRunReconcile, onOpenPlan }) {
+    const cashPct = ((summary.true_cash_loss_cents / Math.max(1, summary.total_gap_cents)) * 100).toFixed(2);
+    const acctPct = ((summary.accounting_timing_cents / Math.max(1, summary.total_gap_cents)) * 100).toFixed(2);
+    const dupCustomers = (causes.find(c => c.cause_key === "DOUBLE_REFUND") || {}).unique_customers || 0;
+
     return h(
       "div",
       { className: "neo-card vault-card" },
       h(
         "div",
-        { className: "vault-top" },
-        h("div", { className: "nx-badge", style: { width: 34, height: 34, fontSize: "0.78rem" } }, "NX"),
-        h("button", { className: "circle-action-btn", onClick: onRunReconcile, title: "Run Live Reconciliation" }, "+")
+        { className: "card-head", style: { marginBottom: "4px" } },
+        h("div", null, h("h2", null, "Gap Impact Split"), h("div", { className: "asset-sub" }, "True cash loss vs. accounting adjustments")),
+        h("button", { className: "circle-action-btn", onClick: onRunReconcile, title: "Re-run Reconciliation" }, "↻")
       ),
       h(
         "div",
         null,
-        h("div", { className: "vault-label" }, "Wrongly At Risk (clawback.py Blocked)"),
-        h("div", { className: "vault-amount" }, h(AnimatedCounter, { value: summary.wrongly_at_risk_cents, isUsdCents: true }))
+        h("div", { className: "split-bar-track" },
+          h("div", { className: "split-bar-cash", style: { width: `${cashPct}%` } }),
+          h("div", { className: "split-bar-acct", style: { width: `${acctPct}%` } })
+        ),
+        h("div", { className: "split-stat-list" },
+          h("div", { className: "split-stat-item" },
+            h("div", null, h("div", { style: { fontWeight: 600, color: "#F25C69" } }, "True Cash Paid Twice"), h("div", { className: "asset-sub" }, `${fmtInt(dupCustomers)} unique customers · ${cashPct}%`)),
+            h("span", { className: "mono", style: { fontWeight: 700, color: "#F25C69" } }, fmtUsd(summary.true_cash_loss_cents))
+          ),
+          h("div", { className: "split-stat-item" },
+            h("div", null, h("div", { style: { fontWeight: 600, color: "#4BE3AC" } }, "Missing Ledger + FX + Cutoff"), h("div", { className: "asset-sub" }, `Accounting & timing · ${acctPct}%`)),
+            h("span", { className: "mono", style: { fontWeight: 700, color: "#4BE3AC" } }, fmtUsd(summary.accounting_timing_cents))
+          )
+        )
       ),
-      h(
-        "div",
-        { className: "vault-bottom" },
-        h("span", { className: "mono", style: { cursor: "pointer" }, onClick: onOpenSafety }, `*****  *****  ${fmtInt(summary.false_positives_count)} FP`),
-        h("div", { className: "dual-rings", title: "clawback.py blocked (read-only)", onClick: onOpenSafety, style: { cursor: "pointer" } }, h("span"), h("span"))
-      )
+      h("button", { className: "btn-pill lime", style: { width: "100%", marginTop: "8px" }, onClick: onOpenPlan }, "View Remediation Plan")
     );
   }
 
@@ -288,9 +283,9 @@
     fmtUsd,
     fmtInt,
     AnimatedCounter,
-    DonutKpiCard,
+    ExecutiveKpiCard,
     VerticalGroupedBarChart,
-    SafetyVaultCard,
+    CashVsAccountingCard,
     TransactionEditDrawer,
   };
 })();

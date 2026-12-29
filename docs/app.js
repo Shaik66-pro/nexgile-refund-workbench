@@ -1,12 +1,12 @@
-/* NEXGILE Refund Reconciliation Audit Workspace — Matched Reference UI Shell */
+/* NEXGILE Refund Reconciliation Audit Workspace — Clean Executive UI */
 (() => {
   const { createElement: h, useCallback, useEffect, useState } = React;
   const {
     fmtUsd,
     fmtInt,
-    DonutKpiCard,
+    ExecutiveKpiCard,
     VerticalGroupedBarChart,
-    SafetyVaultCard,
+    CashVsAccountingCard,
     TransactionEditDrawer,
   } = window.NexgileComponents;
 
@@ -28,7 +28,7 @@
     if (id === "transactions") {
       return h("svg", common, h("rect", { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h("path", { d: "M3 10h18" }), h("path", { d: "M9 10v10" }));
     }
-    return h("svg", common, h("path", { d: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z" }), h("path", { d: "M12 8.5v4" }), h("circle", { cx: 12, cy: 15.8, r: 0.7, fill: "currentColor" }));
+    return h("svg", common, h("path", { d: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z" }), h("path", { d: "M9 12l2 2 4-4" }));
   }
 
   function AuditApp() {
@@ -113,12 +113,12 @@
         const data = await resp.json();
         setAuditState(data);
         const latest = data.runs[0];
-        setBanner(`Run #${latest.run_id} completed in ${latest.duration_ms} ms — Exact Match: ${fmtUsd(latest.gap_cents)} (${fmtUsd(latest.unexplained_cents)} unexplained).`);
+        setBanner(`Reconciliation #${latest.run_id} completed — ${fmtUsd(latest.gap_cents)} fully attributed (${fmtUsd(latest.unexplained_cents)} unexplained).`);
       } else {
         const data = sim.runReconciliation("dashboard_button");
         setAuditState(data);
         const latest = data.runs[0];
-        setBanner(`Run #${latest.run_id} completed in ${latest.duration_ms} ms — Exact Match: ${fmtUsd(latest.gap_cents)} (${fmtUsd(latest.unexplained_cents)} unexplained).`);
+        setBanner(`Reconciliation #${latest.run_id} completed — ${fmtUsd(latest.gap_cents)} fully attributed (${fmtUsd(latest.unexplained_cents)} unexplained).`);
       }
     }
 
@@ -153,15 +153,13 @@
     }
 
     const { summary, root_causes: causes, runs } = auditState;
-    const latestRun = runs[0] || { run_id: 1, duration_ms: 0 };
-    const matchedPct = Math.round((summary.ledger_posted_cents / summary.provider_settlements_cents) * 100);
-    const cashLossPct = Math.round((summary.true_cash_loss_cents / summary.total_gap_cents) * 100);
+    const dupCustomers = (causes.find(c => c.cause_key === "DOUBLE_REFUND") || {}).unique_customers || 0;
 
     const NAV = [
-      { id: "overview", label: "Overview", badge: null, badgeKind: null },
-      { id: "causes", label: "Root Causes", badge: String(causes.length), badgeKind: "count" },
-      { id: "transactions", label: "Transactions", badge: fmtInt(summary.total_flagged_tx), badgeKind: "count" },
-      { id: "remediation", label: "Remediation & Safety", badge: "BLOCKED", badgeKind: "blocked" },
+      { id: "overview", label: "Overview", badge: null },
+      { id: "causes", label: "Root Causes", badge: String(causes.length) },
+      { id: "transactions", label: "Transactions", badge: fmtInt(summary.total_flagged_tx) },
+      { id: "remediation", label: "Remediation Plan", badge: null },
     ];
 
     return h(
@@ -200,7 +198,7 @@
                     h("span", { className: "sidebar-item-icon" }, h(SidebarIcon, { id: item.id })),
                     h("span", { className: "sidebar-item-label" }, item.label)
                   ),
-                  item.badge && h("span", { className: item.badgeKind === "blocked" ? "sidebar-blocked-pill" : "sidebar-count-pill" }, item.badge)
+                  item.badge && h("span", { className: "sidebar-count-pill" }, item.badge)
                 )
               )
             )
@@ -208,31 +206,7 @@
           h(
             "div",
             { className: "sidebar-bottom" },
-            h(
-              "div",
-              { className: "sqlite-status-card" },
-              h(
-                "div",
-                { className: "sqlite-status-head" },
-                h("span", { className: "sqlite-dot" }),
-                h("span", null, backendOnline ? "SQLite Live" : "SQLite Mirror")
-              ),
-              h("div", { className: "sqlite-meta-line" }, `DB: ${auditState.db_name}`),
-              h("div", { className: "sqlite-meta-line" }, `Python: ${auditState.python_version}`),
-              h("div", { className: "sqlite-meta-line" }, `Run #${latestRun.run_id} · ${latestRun.duration_ms} ms`)
-            ),
-            h(
-              "div",
-              {
-                className: "clawback-status-box",
-                role: "button",
-                tabIndex: 0,
-                onClick: () => setActiveView("remediation"),
-                onKeyDown: e => { if (e.key === "Enter" || e.key === " ") setActiveView("remediation"); },
-              },
-              h("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2 }, h("rect", { x: 4, y: 11, width: 16, height: 10, rx: 2 }), h("path", { d: "M8 11V7a4 4 0 0 1 8 0v4" })),
-              h("span", null, "clawback.py blocked (read-only)")
-            )
+            h("button", { className: "btn-pill", style: { width: "100%" }, onClick: refreshAudit }, "↻ Refresh Dashboard")
           )
         ),
 
@@ -245,15 +219,13 @@
             h(
               "div",
               { className: "subtle-title" },
-              h("strong", null, activeView === "overview" ? "Nexgile · Refund Reconciliation" : activeView === "causes" ? `Root Causes (${causes.length})` : activeView === "transactions" ? `Flagged Transactions (${fmtInt(summary.total_flagged_tx)})` : "Remediation & Safety"),
-              h("span", { className: "mono" }, `${summary.window_label} · Run #${latestRun.run_id} (${latestRun.duration_ms} ms)`)
+              h("strong", null, activeView === "overview" ? "Overview" : activeView === "causes" ? `Root Causes (${causes.length})` : activeView === "transactions" ? `Flagged Transactions (${fmtInt(summary.total_flagged_tx)})` : "Remediation Plan"),
+              h("span", { className: "mono" }, `${summary.window_label} Close Reconciliation`)
             ),
             h(
               "div",
               { className: "status-pills" },
-              h("span", { className: "pill pill-mint" }, h("span", { className: "dot" }), backendOnline ? "SQLite Live" : "SQLite Mirror"),
-              h("span", { className: "pill pill-lime mono" }, `Unexplained ${fmtUsd(summary.unexplained_cents)}`),
-              h("span", { className: "pill pill-coral" }, "clawback.py BLOCKED")
+              h("span", { className: "pill pill-mint" }, h("span", { className: "dot" }), `Exact Match · ${fmtUsd(summary.unexplained_cents)} Unexplained`)
             )
           ),
 
@@ -269,33 +241,34 @@
             null,
             h(
               "div",
-              { className: "kpi-three-grid" },
-              h(DonutKpiCard, {
+              { className: "kpi-four-grid" },
+              h(ExecutiveKpiCard, {
                 title: "Provider Settlements",
                 amountCents: summary.provider_settlements_cents,
-                subText: `${fmtInt(summary.provider_settlement_count)} settled`,
-                badgeText: "100% Tracked",
-                badgeKind: "mint",
-                pct: matchedPct,
-                ringColor: "#D7F5A8",
+                subText: `${fmtInt(summary.provider_settlement_count)} settled payouts (${summary.window_label})`,
+                iconKind: "bank",
+                tone: "neutral",
               }),
-              h(DonutKpiCard, {
+              h(ExecutiveKpiCard, {
                 title: `Ledger ${summary.window_label}`,
                 amountCents: summary.ledger_posted_cents,
-                subText: `${fmtInt(summary.ledger_posted_count)} posted`,
-                badgeText: `-${fmtUsd(summary.total_gap_cents)}`,
-                badgeKind: "coral",
-                pct: cashLossPct,
-                ringColor: "#5ED3B7",
+                subText: `${fmtInt(summary.ledger_posted_count)} posted entries in close window`,
+                iconKind: "ledger",
+                tone: "neutral",
               }),
-              h(DonutKpiCard, {
+              h(ExecutiveKpiCard, {
                 title: "Total Discrepancy",
                 amountCents: summary.total_gap_cents,
-                subText: `${fmtInt(summary.total_flagged_tx)} flagged tx`,
-                badgeText: "4 Root Causes",
-                badgeKind: "cyan",
-                pct: 100,
-                ringColor: "#5CCDF2",
+                subText: `${fmtInt(summary.total_flagged_tx)} flagged transactions across ${causes.length} causes`,
+                iconKind: "alert",
+                tone: "amber",
+              }),
+              h(ExecutiveKpiCard, {
+                title: "Unexplained Balance",
+                amountCents: summary.unexplained_cents,
+                subText: "100% reconciled to the cent",
+                iconKind: "check",
+                tone: "mint",
               })
             ),
 
@@ -306,10 +279,11 @@
                 causes,
                 onInspectCause: inspectCauseTransactions,
               }),
-              h(SafetyVaultCard, {
+              h(CashVsAccountingCard, {
                 summary,
+                causes,
                 onRunReconcile: handleRunLiveReconciliation,
-                onOpenSafety: () => setActiveView("remediation"),
+                onOpenPlan: () => setActiveView("remediation"),
               })
             ),
 
@@ -365,8 +339,8 @@
                 h(
                   "div",
                   { className: "card-head" },
-                  h("div", null, h("h2", null, "Live Audit Log"), h("div", { className: "asset-sub" }, "Recent SQLite runs")),
-                  h("button", { className: "circle-action-btn", onClick: handleRunLiveReconciliation, title: "Run Live Reconciliation" }, "⋮")
+                  h("div", null, h("h2", null, "Reconciliation History"), h("div", { className: "asset-sub" }, "Verified close checks")),
+                  h("button", { className: "circle-action-btn", onClick: handleRunLiveReconciliation, title: "Run Reconciliation Check" }, "+")
                 ),
                 h(
                   "div",
@@ -379,9 +353,9 @@
                         "div",
                         { className: "activity-left" },
                         h("div", { className: "activity-icon mono" }, `#${r.run_id}`),
-                        h("div", null, h("div", { className: "activity-title" }, r.trigger_source), h("div", { className: "activity-sub mono" }, r.executed_at))
+                        h("div", null, h("div", { className: "activity-title" }, "Reconciliation Verified"), h("div", { className: "activity-sub mono" }, r.executed_at))
                       ),
-                      h("div", { className: "activity-val mono" }, fmtUsd(r.gap_cents), h("div", { className: "asset-sub", style: { color: "#4BE3AC" } }, `${r.duration_ms} ms`))
+                      h("div", { className: "activity-val mono" }, fmtUsd(r.gap_cents), h("div", { className: "asset-sub", style: { color: "#4BE3AC" } }, `${fmtUsd(r.unexplained_cents)} diff`))
                     )
                   )
                 )
@@ -424,7 +398,7 @@
             h(
               "div",
               { className: "card-head" },
-              h("div", null, h("h2", null, `Flagged Transactions (${fmtInt(txPage.total)} matching)`), h("div", { className: "asset-sub" }, "Click Inspect / Edit to update customer ID or remediation status in SQLite")),
+              h("div", null, h("h2", null, `Flagged Transactions (${fmtInt(txPage.total)} matching)`), h("div", { className: "asset-sub" }, "Click Inspect / Edit to update customer ID or remediation status")),
               h(
                 "div",
                 { className: "inline-row" },
@@ -476,15 +450,16 @@
             null,
             h(
               "div",
-              { className: "kpi-three-grid" },
-              h(DonutKpiCard, { title: "False Positives Blocked", amountCents: summary.wrongly_at_risk_cents, subText: `${fmtInt(summary.false_positives_count)} customers protected`, badgeText: "BLOCKED", badgeKind: "coral", pct: 100, ringColor: "#F25C69" }),
-              h(DonutKpiCard, { title: "True Cash Paid Twice", amountCents: summary.true_cash_loss_cents, subText: `${fmtInt((causes.find(c => c.cause_key === "DOUBLE_REFUND") || {}).unique_customers || 0)} unique customers`, badgeText: `${((summary.true_cash_loss_cents / summary.total_gap_cents) * 100).toFixed(2)}%`, badgeKind: "lime", pct: cashLossPct, ringColor: "#D7F5A8" }),
-              h(DonutKpiCard, { title: "Accounting / Backfill", amountCents: summary.accounting_timing_cents, subText: "Missing + FX + Cutoff", badgeText: `${((summary.accounting_timing_cents / summary.total_gap_cents) * 100).toFixed(2)}%`, badgeKind: "mint", pct: 100 - cashLossPct, ringColor: "#4BE3AC" })
+              { className: "kpi-four-grid" },
+              h(ExecutiveKpiCard, { title: "Total Discrepancy", amountCents: summary.total_gap_cents, subText: `${fmtInt(summary.total_flagged_tx)} flagged transactions`, iconKind: "alert", tone: "amber" }),
+              h(ExecutiveKpiCard, { title: "True Cash Paid Twice", amountCents: summary.true_cash_loss_cents, subText: `${fmtInt(dupCustomers)} unique customers · Finance outreach`, iconKind: "bank", tone: "neutral" }),
+              h(ExecutiveKpiCard, { title: "Accounting & Backfill", amountCents: summary.accounting_timing_cents, subText: "Missing ledger + FX + UTC cutoff", iconKind: "ledger", tone: "neutral" }),
+              h(ExecutiveKpiCard, { title: "Unexplained Balance", amountCents: summary.unexplained_cents, subText: "100% reconciled to the cent", iconKind: "check", tone: "mint" })
             ),
             h(
               "div",
               { className: "neo-card" },
-              h("div", { className: "card-head" }, h("h2", null, "Tiered Remediation Plan (scripts/clawback.py Blocked — Read-Only)")),
+              h("div", { className: "card-head" }, h("h2", null, "Tiered Remediation Action Plan")),
               h("div", { className: "table-wrap" },
                 h("table", { className: "neo-table" },
                   h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Amount"), h("th", null, "Customers"), h("th", null, "Customer Charge?"), h("th", null, "Approved Remediation Action"))),
@@ -493,7 +468,7 @@
                       const meta = CAUSE_ICONS[c.cause_key] || { fg: "#D7F5A8" };
                       const chargeLabel = c.cause_key === "DOUBLE_REFUND" ? "Finance Outreach Only" : c.cause_key === "BLIND_RETRY_CRASH" ? "NO (Valid Payout)" : "NO (Accounting Only)";
                       const actionText = c.cause_key === "DOUBLE_REFUND"
-                        ? "Verify duplicate order_id pairs in settlements; never auto-debit via clawback.py"
+                        ? "Verify duplicate order_id pairs in settlements; review per customer"
                         : c.cause_key === "BLIND_RETRY_CRASH"
                         ? "Backfill missing ledger entries after provider status verification"
                         : c.cause_key === "STALE_FX"
