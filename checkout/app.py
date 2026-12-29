@@ -9,8 +9,16 @@ import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
+from ledger.audit_db import (
+    RECON_DB_PATH,
+    get_audit_state,
+    query_flagged_transactions,
+    run_live_reconciliation,
+    seed_reconciliation_db,
+    update_flagged_transaction,
+)
 from ledger.db import BASE_DIR, DEFAULT_DB_PATH, DEFAULT_FX_PATH, get_connection, init_schema, reset_and_seed_synthetic, utc_now
 from ledger.fx import convert_cents_to_usd, load_fx_rates, to_cents
 from ledger.reconcile import reconcile_from_db
@@ -290,8 +298,8 @@ def get_system_state(db_path: Path | str = DEFAULT_DB_PATH) -> dict:
         conn.close()
 
 
-def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
-    """Build an HTTP request handler bound to `db_path`."""
+def create_handler(db_path: Path | str = DEFAULT_DB_PATH, recon_db_path: Path | str = RECON_DB_PATH):
+    """Build an HTTP request handler bound to `db_path` and `recon_db_path`."""
 
     class WorkbenchHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args) -> None:
@@ -337,6 +345,22 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
             if parsed.path == "/api/reconcile":
                 self._send_json(HTTPStatus.OK, reconcile_from_db(db_path))
                 return
+            if parsed.path == "/api/audit/state":
+                self._send_json(HTTPStatus.OK, get_audit_state(recon_db_path))
+                return
+            if parsed.path == "/api/audit/transactions":
+                qs = parse_qs(parsed.query)
+                cause_key = (qs.get("cause") or ["ALL"])[0]
+                search = (qs.get("q") or [""])[0]
+                limit = min(200, max(1, int((qs.get("limit") or ["100"])[0])))
+                offset = max(0, int((qs.get("offset") or ["0"])[0]))
+                self._send_json(
+                    HTTPStatus.OK,
+                    query_flagged_transactions(
+                        recon_db_path, cause_key=cause_key, search=search, limit=limit, offset=offset
+                    ),
+                )
+                return
 
             rel = "index.html" if parsed.path in ("/", "") else parsed.path.lstrip("/")
             target = (UI_DIR / rel).resolve()
@@ -359,6 +383,24 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
 
         def do_PATCH(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path.startswith("/api/audit/transactions/"):
+                tx_id = parsed.path[len("/api/audit/transactions/"):].strip("/")
+                try:
+                    body = self._read_json()
+                    res = update_flagged_transaction(
+                        recon_db_path,
+                        tx_id=tx_id,
+                        customer_id=body.get("customer_id"),
+                        remediation_status=body.get("remediation_status"),
+                    )
+                    self._send_json(HTTPStatus.OK, res)
+                except KeyError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                except Exception:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON payload"})
+                return
             if not parsed.path.startswith("/api/refunds/"):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found"})
                 return
@@ -376,6 +418,27 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
                 body = self._read_json()
             except Exception:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON payload"})
+                return
+
+            if parsed.path == "/api/audit/run":
+                trigger = str(body.get("trigger") or "dashboard_button")
+                self._send_json(HTTPStatus.OK, run_live_reconciliation(recon_db_path, trigger=trigger))
+                return
+
+            if parsed.path.startswith("/api/audit/transactions/") and parsed.path.endswith("/update"):
+                tx_id = parsed.path[len("/api/audit/transactions/"):-len("/update")].strip("/")
+                try:
+                    res = update_flagged_transaction(
+                        recon_db_path,
+                        tx_id=tx_id,
+                        customer_id=body.get("customer_id"),
+                        remediation_status=body.get("remediation_status"),
+                    )
+                    self._send_json(HTTPStatus.OK, res)
+                except KeyError as exc:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+                except ValueError as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
 
             if parsed.path.startswith("/api/refunds/") and parsed.path.endswith("/update"):
@@ -455,7 +518,12 @@ def create_handler(db_path: Path | str = DEFAULT_DB_PATH):
     return WorkbenchHandler
 
 
-def run_server(host: str = "127.0.0.1", port: int = 8080, db_path: Path | str = DEFAULT_DB_PATH) -> None:
+def run_server(
+    host: str = "127.0.0.1",
+    port: int = 8080,
+    db_path: Path | str = DEFAULT_DB_PATH,
+    recon_db_path: Path | str = RECON_DB_PATH,
+) -> None:
     """Start the local Checkout API & Workbench HTTP server."""
     if not Path(db_path).exists():
         reset_and_seed_synthetic(db_path=db_path, include_buggy_baseline=True)
@@ -463,8 +531,9 @@ def run_server(host: str = "127.0.0.1", port: int = 8080, db_path: Path | str = 
         conn = get_connection(db_path)
         init_schema(conn)
         conn.close()
+    seed_reconciliation_db(recon_db_path)
 
-    server = ThreadingHTTPServer((host, port), create_handler(db_path))
+    server = ThreadingHTTPServer((host, port), create_handler(db_path, recon_db_path))
     print(f"Nexgile Refund Test Workbench running at http://{host}:{port}/")
     server.serve_forever()
 

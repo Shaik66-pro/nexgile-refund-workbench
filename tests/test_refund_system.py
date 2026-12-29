@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from checkout.app import IdempotencyConflictError, ValidationError, create_handler, submit_refund
+from ledger.audit_db import get_audit_state, query_flagged_transactions, run_live_reconciliation, seed_reconciliation_db
 from ledger.db import get_connection, init_schema, reset_and_seed_synthetic
 from ledger.fx import convert_cents_to_usd, to_cents
 from ledger.reconcile import reconcile_from_db
@@ -354,6 +355,64 @@ class RefundSystemTests(unittest.TestCase):
                 updated = json.loads(resp.read())
                 self.assertEqual(updated["refund"]["customer_id"], "CUST-101-V2")
                 self.assertEqual(updated["refund"]["communication_status"], "NOTIFIED")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_reconciliation_db_exact_4_causes_and_audit_endpoints(self) -> None:
+        recon_db = Path(self.tmp.name) / "reconciliation.db"
+        seed_reconciliation_db(recon_db, force=True)
+        state = get_audit_state(recon_db)
+        summary = state["summary"]
+        self.assertEqual(summary["provider_settlements_cents"], 147732104)
+        self.assertEqual(summary["ledger_posted_cents"], 143610817)
+        self.assertEqual(summary["total_gap_cents"], 4121287)
+        self.assertEqual(summary["unexplained_cents"], 0)
+        self.assertEqual(summary["total_flagged_tx"], 1340)
+        self.assertEqual(summary["false_positives_count"], 3070)
+        self.assertEqual(summary["wrongly_at_risk_cents"], 89376320)
+
+        by_key = {c["cause_key"]: c for c in state["root_causes"]}
+        self.assertEqual((by_key["DOUBLE_REFUND"]["amount_cents"], by_key["DOUBLE_REFUND"]["tx_count"], by_key["DOUBLE_REFUND"]["unique_customers"]), (1684230, 43, 43))
+        self.assertEqual((by_key["BLIND_RETRY_CRASH"]["amount_cents"], by_key["BLIND_RETRY_CRASH"]["tx_count"], by_key["BLIND_RETRY_CRASH"]["unique_customers"]), (1451845, 29, 29))
+        self.assertEqual((by_key["STALE_FX"]["amount_cents"], by_key["STALE_FX"]["tx_count"], by_key["STALE_FX"]["unique_customers"]), (453195, 1250, 1113))
+        self.assertEqual((by_key["UTC_CUTOFF"]["amount_cents"], by_key["UTC_CUTOFF"]["tx_count"], by_key["UTC_CUTOFF"]["unique_customers"]), (532017, 18, 18))
+
+        q = query_flagged_transactions(recon_db, cause_key="UTC_CUTOFF", limit=50)
+        self.assertEqual(q["total"], 18)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(self.db_path, recon_db))
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urlopen(f"http://127.0.0.1:{port}/api/audit/state") as resp:
+                self.assertEqual(resp.status, 200)
+                api_state = json.loads(resp.read())
+                self.assertEqual(api_state["summary"]["total_gap_cents"], 4121287)
+
+            run_req = Request(
+                f"http://127.0.0.1:{port}/api/audit/run",
+                data=json.dumps({"trigger": "dashboard_button"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(run_req) as resp:
+                self.assertEqual(resp.status, 200)
+                ran = json.loads(resp.read())
+                self.assertEqual(len(ran["runs"]), 2)
+
+            patch_req = Request(
+                f"http://127.0.0.1:{port}/api/audit/transactions/TX-DR-0001",
+                data=json.dumps({"customer_id": "CUST-DR-UPDATED", "remediation_status": "CONTACTED"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="PATCH",
+            )
+            with urlopen(patch_req) as resp:
+                self.assertEqual(resp.status, 200)
+                upd = json.loads(resp.read())
+                self.assertEqual(upd["transaction"]["customer_id"], "CUST-DR-UPDATED")
+                self.assertEqual(upd["transaction"]["remediation_status"], "CONTACTED")
         finally:
             server.shutdown()
             server.server_close()

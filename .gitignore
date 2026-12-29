@@ -5,5 +5,8 @@ __pycache__/
 data/ledger.db
 data/ledger.db-wal
 data/ledger.db-shm
+data/reconciliation.db
+data/reconciliation.db-wal
+data/reconciliation.db-shm
 logs/worker/*.log
 .DS_Store

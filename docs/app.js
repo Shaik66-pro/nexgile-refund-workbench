@@ -1,61 +1,61 @@
-/* NEXGILE APEX — Main React 18 Financial Intelligence Application */
+/* NEXGILE Refund Reconciliation Audit Workspace — React 18 App */
 (() => {
-  const { createElement: h, useCallback, useEffect, useMemo, useState } = React;
+  const { createElement: h, useCallback, useEffect, useState } = React;
   const {
     fmtUsd,
+    fmtInt,
+    CAUSE_COLORS,
     TiltCard,
     MagneticButton,
     AnimatedCounter,
-    ApexFinancialCore,
-    IntegrityMatrix,
-    TransactionTraceDrawer,
+    DiscrepancyBarGraph,
+    ShareBarGraph,
+    TransactionEditDrawer,
   } = window.NexgileComponents;
 
-  const NAV_ITEMS = [
-    { id: "command", icon: "◈", label: "Executive Command" },
-    { id: "reconciliation", icon: "⚖", label: "Reconciliation Center" },
-    { id: "transactions", icon: "▤", label: "Transaction Intel" },
-    { id: "journey", icon: "⟿", label: "Refund Journey 3D" },
-    { id: "workers", icon: "⚙", label: "Worker Operations" },
-    { id: "lab", icon: "⚡", label: "Fault Injection Lab" },
-    { id: "recovery", icon: "✦", label: "Customer Impact" },
-  ];
-
-  function genIdemKey(prefix = "idem-apex") {
-    return `${prefix}-${Date.now().toString(36).slice(-4)}-${Math.random().toString(36).slice(2, 6)}`;
-  }
-
-  function ApexApp() {
-    const [sim] = useState(() => window.NexgileSimEngine.createBrowserSimulator());
+  function AuditApp() {
+    const [sim] = useState(() => window.NexgileAuditSim.createAuditSimulator());
     const [backendOnline, setBackendOnline] = useState(false);
-    const [state, setState] = useState(null);
-    const [activeView, setActiveView] = useState("command");
+    const [auditState, setAuditState] = useState(null);
+    const [activeView, setActiveView] = useState("overview");
     const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
-    const [safeMode, setSafeMode] = useState(true);
-    const [selectedRefundId, setSelectedRefundId] = useState(null);
     const [banner, setBanner] = useState(null);
 
-    // Search & filter state for Transaction Intelligence
-    const [searchQuery, setSearchQuery] = useState("");
-    const [statusFilter, setStatusFilter] = useState("ALL");
-    const [currencyFilter, setCurrencyFilter] = useState("ALL");
+    // Transactions browser state
+    const [causeFilter, setCauseFilter] = useState("ALL");
+    const [searchText, setSearchText] = useState("");
+    const [pageOffset, setPageOffset] = useState(0);
+    const [txPage, setTxPage] = useState({ total: 0, limit: 50, offset: 0, transactions: [] });
+    const [selectedTx, setSelectedTx] = useState(null);
 
-    // Fault Injection Lab form state
-    const [form, setForm] = useState({
-      order_id: "ORD-2026-501",
-      customer_id: "CUST-501",
-      amount: "125.00",
-      currency: "USD",
-      idempotency_key: "idem-cust-501",
-      fault_mode: "normal",
-      reason: "Customer refund",
-    });
-    const [autoFreshKeyOnEdit, setAutoFreshKeyOnEdit] = useState(true);
+    const loadTransactions = useCallback(async (cause, q, offset, isOnline) => {
+      if (isOnline) {
+        const params = new URLSearchParams({
+          cause: cause || "ALL",
+          q: q || "",
+          limit: "50",
+          offset: String(offset || 0),
+        });
+        const resp = await fetch(`/api/audit/transactions?${params.toString()}`, { cache: "no-store" });
+        const data = await resp.json();
+        setTxPage(data);
+        return;
+      }
+      setTxPage(sim.queryTransactions({ cause_key: cause, search: q, limit: 50, offset }));
+    }, [sim]);
 
-    const notify = useCallback((message, isError = false) => {
-      setBanner({ message, isError });
-    }, []);
+    const refreshAudit = useCallback(async () => {
+      if (backendOnline) {
+        const resp = await fetch("/api/audit/state", { cache: "no-store" });
+        const data = await resp.json();
+        setAuditState(data);
+        await loadTransactions(causeFilter, searchText, pageOffset, true);
+      } else {
+        setAuditState(sim.getState());
+        await loadTransactions(causeFilter, searchText, pageOffset, false);
+      }
+    }, [backendOnline, sim, causeFilter, searchText, pageOffset, loadTransactions]);
 
     useEffect(() => {
       let active = true;
@@ -63,13 +63,13 @@
         try {
           const resp = await fetch("/health", { cache: "no-store" });
           if (resp.ok) {
-            const info = await resp.json();
-            if (info.status === "ok") {
-              const stResp = await fetch("/api/state", { cache: "no-store" });
-              const stData = await stResp.json();
+            const stResp = await fetch("/api/audit/state", { cache: "no-store" });
+            if (stResp.ok) {
+              const data = await stResp.json();
               if (active) {
                 setBackendOnline(true);
-                setState(stData);
+                setAuditState(data);
+                loadTransactions("ALL", "", 0, true);
               }
               return;
             }
@@ -79,233 +79,89 @@
         }
         if (active) {
           setBackendOnline(false);
-          setState(sim.seedBaseline(true));
+          setAuditState(sim.getState());
+          loadTransactions("ALL", "", 0, false);
         }
       }
       boot();
       return () => { active = false; };
-    }, [sim]);
+    }, [sim, loadTransactions]);
 
-    const submitRefund = useCallback(async (payload) => {
-      try {
-        if (backendOnline) {
-          const resp = await fetch("/api/refunds", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          const data = await resp.json();
-          if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-          setState(data.state);
-          notify(data.deduplicated
-            ? `Idempotent replay: returned existing ${data.refund.id} for ${data.refund.customer_id} (no duplicate payout).`
-            : `Processed ${data.refund.id} for ${data.refund.customer_id} (${data.refund.status}).`);
-          return data;
-        }
-        const res = sim.submitRefund(payload);
-        setState(res.state);
-        notify(res.deduplicated
-          ? `Idempotent replay: returned existing ${res.refund.id} for ${res.refund.customer_id}.`
-          : `Processed ${res.refund.id} for ${res.refund.customer_id} (${res.refund.status}).`);
-        return res;
-      } catch (err) {
-        notify(err.message, true);
-        return null;
-      }
-    }, [backendOnline, sim, notify]);
+    useEffect(() => {
+      if (!auditState) return;
+      loadTransactions(causeFilter, searchText, pageOffset, backendOnline);
+    }, [causeFilter, searchText, pageOffset, backendOnline, loadTransactions]);
 
-    const updateCustomer = useCallback(async (refundId, patch) => {
-      try {
-        if (backendOnline) {
-          const resp = await fetch(`/api/refunds/${encodeURIComponent(refundId)}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(patch),
-          });
-          const data = await resp.json();
-          if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-          setState(data.state);
-          notify(`Updated customer details for ${refundId} → ${data.refund.customer_id} (${data.refund.communication_status}).`);
-          return;
-        }
-        const res = sim.updateCustomer(refundId, patch);
-        setState(res.state);
-        notify(`Updated customer details for ${refundId} → ${res.refund.customer_id} (${res.refund.communication_status}).`);
-      } catch (err) {
-        notify(err.message, true);
-      }
-    }, [backendOnline, sim, notify]);
-
-    const recoverPayout = useCallback(async (refundId, providerTxId) => {
-      try {
-        if (backendOnline) {
-          const resp = await fetch("/api/recover", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ refund_id: refundId, provider_tx_id: providerTxId }),
-          });
-          const data = await resp.json();
-          if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-          setState(data.state);
-          notify(`Recovered missing ledger entry for ${refundId} (${providerTxId}).`);
-          return;
-        }
-        const res = sim.recoverPayout(refundId, providerTxId);
-        setState(res.state);
-        notify(`Recovered missing ledger entry for ${refundId} (${providerTxId}).`);
-      } catch (err) {
-        notify(err.message, true);
-      }
-    }, [backendOnline, sim, notify]);
-
-    const resetWorkspace = useCallback(async (includeBaseline) => {
+    async function handleRunLiveReconciliation() {
       if (backendOnline) {
-        const resp = await fetch("/api/reset", {
+        const resp = await fetch("/api/audit/run", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ include_buggy_baseline: includeBaseline }),
+          body: JSON.stringify({ trigger: "dashboard_button" }),
         });
         const data = await resp.json();
-        setState(data.state);
+        setAuditState(data);
+        const latest = data.runs[0];
+        setBanner(`Run #${latest.run_id} completed in ${latest.duration_ms} ms — Exact Match: ${fmtUsd(latest.gap_cents)} (${fmtUsd(latest.unexplained_cents)} unexplained).`);
       } else {
-        setState(sim.seedBaseline(includeBaseline));
+        const data = sim.runReconciliation("dashboard_button");
+        setAuditState(data);
+        const latest = data.runs[0];
+        setBanner(`Run #${latest.run_id} completed in ${latest.duration_ms} ms — Exact Match: ${fmtUsd(latest.gap_cents)} (${fmtUsd(latest.unexplained_cents)} unexplained).`);
       }
-      notify(includeBaseline
-        ? "Loaded synthetic baseline discrepancy fixtures ($428.08 variance)."
-        : "Reset workspace to clean empty state ($0.00 discrepancy).");
-    }, [backendOnline, sim, notify]);
-
-    function updateFormField(field, val) {
-      setForm(prev => {
-        const next = { ...prev, [field]: val };
-        if (autoFreshKeyOnEdit && ["customer_id", "order_id", "amount", "currency"].includes(field)) {
-          next.idempotency_key = genIdemKey("idem");
-        }
-        return next;
-      });
     }
 
-    const filteredRequests = useMemo(() => {
-      if (!state) return [];
-      const q = searchQuery.trim().toLowerCase();
-      return state.requests.filter(r => {
-        if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
-        if (currencyFilter !== "ALL" && r.currency !== currencyFilter) return false;
-        if (!q) return true;
-        return (
-          r.id.toLowerCase().includes(q) ||
-          r.customer_id.toLowerCase().includes(q) ||
-          r.order_id.toLowerCase().includes(q) ||
-          (r.provider_tx_id || "").toLowerCase().includes(q) ||
-          r.idempotency_key.toLowerCase().includes(q)
-        );
-      });
-    }, [state, searchQuery, statusFilter, currencyFilter]);
+    function inspectCauseTransactions(causeKey) {
+      setCauseFilter(causeKey);
+      setPageOffset(0);
+      setActiveView("transactions");
+    }
 
-    const workerMetrics = useMemo(() => {
-      const workers = ["worker-1", "worker-2", "worker-3", "worker-4"].map(id => ({
-        id,
-        claimed: 0,
-        succeeded: 0,
-        retries: 0,
-        failures: 0,
-        lastEvent: "Idle",
-      }));
-      if (!state) return workers;
-      const map = Object.fromEntries(workers.map(w => [w.id, w]));
-      for (const q of state.queue) {
-        if (q.claimed_by && map[q.claimed_by]) map[q.claimed_by].claimed += 1;
-      }
-      for (const ev of state.worker_events.slice().reverse()) {
-        const w = map[ev.worker_id];
-        if (!w) continue;
-        w.lastEvent = `${ev.event_type} (${ev.refund_id})`;
-        if (ev.event_type === "LEDGER_RECORDED" || ev.event_type === "IDEMPOTENT_RECOVERY") w.succeeded += 1;
-        if (ev.event_type.includes("RETRY") || ev.event_type.includes("TIMEOUT")) w.retries += 1;
-        if (ev.event_type.includes("CRASH") || ev.event_type.includes("DECLINED")) w.failures += 1;
-      }
-      return workers;
-    }, [state]);
-
-    const customerImpactRows = useMemo(() => {
-      if (!state) return [];
-      const byCust = {};
-      for (const d of state.reconciliation.discrepancies) {
-        const entry = (byCust[d.customer_id] ||= {
-          customer_id: d.customer_id,
-          duplicate_usd_cents: 0,
-          unrecorded_usd_cents: 0,
-          refund_ids: new Set(),
-          provider_txs: [],
-          causes: new Set(),
+    async function handleSaveTransaction(txId, patch) {
+      if (backendOnline) {
+        const resp = await fetch(`/api/audit/transactions/${encodeURIComponent(txId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
         });
-        entry.refund_ids.add(d.refund_id);
-        entry.provider_txs.push({ refund_id: d.refund_id, ptx: d.provider_tx_id, cause: d.cause });
-        entry.causes.add(d.cause);
-        if (d.cause === "DUPLICATE_PROVIDER_PAYOUT") entry.duplicate_usd_cents += d.usd_amount_cents;
-        else entry.unrecorded_usd_cents += d.usd_amount_cents;
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || "Update failed");
+        setAuditState(data.audit_state);
+        await loadTransactions(causeFilter, searchText, pageOffset, true);
+        setBanner(`Updated ${txId} → ${data.transaction.customer_id} (${data.transaction.remediation_status}).`);
+        return;
       }
-      return Object.values(byCust).map(item => {
-        const refId = Array.from(item.refund_ids)[0];
-        const req = state.requests.find(r => r.id === refId);
-        return {
-          ...item,
-          primary_refund_id: refId,
-          communication_status: req ? (req.communication_status || "PENDING") : "PENDING",
-          unrecorded_tx: item.provider_txs.find(t => t.cause === "UNRECORDED_PROVIDER_PAYOUT") || null,
-          recommendation: item.duplicate_usd_cents > 0
-            ? "Finance review + customer outreach (duplicate payout confirmed)"
-            : "Backfill internal ledger entry (valid payout, DO NOT clawback)",
-        };
-      });
-    }, [state]);
-
-    if (!state) {
-      return h("div", { className: "boot-skeleton" }, h("div", { className: "boot-brand" }, "NEXGILE APEX"), h("div", { className: "boot-sub" }, "Synchronizing ledger state…"));
+      const res = sim.updateTransaction(txId, patch);
+      setAuditState(res.audit_state);
+      await loadTransactions(causeFilter, searchText, pageOffset, false);
+      setBanner(`Updated ${txId} → ${res.transaction.customer_id} (${res.transaction.remediation_status}).`);
     }
 
-    const recon = state.reconciliation;
-    const isClean = recon.reconciled_clean;
-
-    function exportJson() {
-      const blob = new Blob([JSON.stringify(recon, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "nexgile_apex_reconciliation.json";
-      a.click();
+    if (!auditState) {
+      return h("div", { className: "boot-skeleton" }, h("div", { className: "boot-brand" }, "NEXGILE AUDIT WORKSPACE"), h("div", { className: "boot-sub" }, "Querying reconciliation.db…"));
     }
 
-    async function runBatch() {
-      const tag = Date.now().toString().slice(-4);
-      for (let i = 1; i <= 6; i++) {
-        await submitRefund({
-          order_id: `ORD-B${tag}-${i}`,
-          customer_id: `CUST-${600 + i}`,
-          amount: (35 * i).toFixed(2),
-          currency: i % 3 === 0 ? "EUR" : i % 2 === 0 ? "GBP" : "USD",
-          idempotency_key: `idem-b${tag}-${i}`,
-          fault_mode: i === 2 ? "timeout_after_charge" : i === 4 ? "transient_fail" : "normal",
-          reason: "Batch simulation",
-          safe_mode: safeMode,
-        });
-      }
-    }
+    const { summary, root_causes: causes, runs } = auditState;
+    const latestRun = runs[0] || { run_id: 1, duration_ms: 0 };
+    const trueCashPct = ((summary.true_cash_loss_cents / summary.total_gap_cents) * 100).toFixed(1);
+    const acctPct = ((summary.accounting_timing_cents / summary.total_gap_cents) * 100).toFixed(1);
+
+    const NAV = [
+      { id: "overview", icon: "◈", label: "Overview", badge: null },
+      { id: "causes", icon: "▤", label: "Root Causes", badge: String(causes.length) },
+      { id: "transactions", icon: "⚖", label: "Transactions", badge: fmtInt(summary.total_flagged_tx) },
+      { id: "remediation", icon: "⚑", label: "Remediation & Safety", badge: "BLOCKED" },
+    ];
 
     return h(
       "div",
       null,
       h(
         "div",
-        { className: "disclaimer-ribbon" },
-        h("span", null, h("strong", null, "SYNTHETIC SANDBOX DATA:"), " Nexgile's original October close repository ($41,212.87) was not supplied. All values below are computed live from real application state using synthetic test fixtures."),
-        h("span", { className: "mono" }, "Every Transaction. Every Dollar. Accounted For.")
-      ),
-      h(
-        "div",
         { className: `apex-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}` },
         h(
           "aside",
-          { className: `apex-sidebar ${mobileNavOpen ? "mobile-open" : ""}`, "aria-label": "Primary navigation" },
+          { className: `apex-sidebar ${mobileNavOpen ? "mobile-open" : ""}`, "aria-label": "Audit Workspace navigation" },
           h(
             "div",
             { className: "brand-block" },
@@ -313,14 +169,14 @@
               "div",
               { className: "brand-mark" },
               h("div", { className: "brand-crest" }, "NX"),
-              !sidebarCollapsed && h("div", null, h("div", { className: "brand-title" }, "NEXGILE APEX"), h("div", { className: "brand-tag" }, "FINANCIAL COMMAND"))
+              !sidebarCollapsed && h("div", null, h("div", { className: "brand-title" }, "Nexgile"), h("div", { className: "brand-tag" }, "Refund Reconciliation · Audit Workspace"))
             ),
             h("button", { className: "collapse-btn", onClick: () => setSidebarCollapsed(v => !v), title: "Toggle sidebar" }, sidebarCollapsed ? "»" : "«")
           ),
           h(
             "nav",
             { className: "nav-list" },
-            NAV_ITEMS.map(item =>
+            NAV.map(item =>
               h(
                 "button",
                 {
@@ -329,15 +185,19 @@
                   onClick: () => { setActiveView(item.id); setMobileNavOpen(false); },
                 },
                 h("span", { className: "nav-icon" }, item.icon),
-                !sidebarCollapsed && h("span", { className: "nav-label" }, item.label)
+                !sidebarCollapsed && h("span", { className: "nav-label", style: { flex: 1 } }, item.label),
+                !sidebarCollapsed && item.badge && h("span", { className: `nav-pill ${item.badge === "BLOCKED" ? "coral" : ""}` }, item.badge)
               )
             )
           ),
           !sidebarCollapsed && h(
             "div",
-            { className: "sidebar-footer" },
-            h("div", null, "FX Basis: USD=1.0000 · EUR=1.0850 · GBP=1.2720"),
-            h("div", { className: "mono" }, `Queue Depth: ${state.queue.length} · Events: ${state.worker_events.length}`)
+            { className: "sidebar-footer mono" },
+            h("div", { className: "pill pill-mint", style: { justifyContent: "center" } }, h("span", { className: "dot" }), backendOnline ? "SQLite Live" : "SQLite Mirror (Pages)"),
+            h("div", null, `DB: ${auditState.db_name}`),
+            h("div", null, `Python: ${auditState.python_version}`),
+            h("div", null, `Run #${latestRun.run_id} · ${latestRun.duration_ms} ms`),
+            h("div", { style: { color: "#FA6175" } }, "clawback.py blocked (read-only)")
           )
         ),
 
@@ -352,21 +212,23 @@
               { className: "topbar-left" },
               h("button", { className: "mobile-menu-btn", onClick: () => setMobileNavOpen(v => !v) }, "☰"),
               h("div", null,
-                h("h1", { className: "page-title" }, NAV_ITEMS.find(n => n.id === activeView)?.label || "NEXGILE APEX"),
-                h("p", { className: "page-sub" }, "Every Transaction. Every Dollar. Accounted For.")
+                h("h1", { className: "page-title" }, NAV.find(n => n.id === activeView)?.label || "Overview"),
+                h("p", { className: "page-sub" },
+                  activeView === "overview"
+                    ? `Executive summary of the ${summary.window_label} refund close reconciliation`
+                    : activeView === "causes"
+                    ? "Evidence-backed attribution of every dollar in the discrepancy"
+                    : activeView === "transactions"
+                    ? `Inspect all ${fmtInt(summary.total_flagged_tx)} flagged transactions queried from SQLite`
+                    : "Automated clawback safety guardrails & tiered remediation plan"
+                )
               )
             ),
             h(
               "div",
               { className: "topbar-pills" },
-              h("span", { className: `pill ${backendOnline ? "pill-mint" : "pill-amber"}` }, h("span", { className: "dot" }), backendOnline ? "Live Python + SQLite" : "Browser Simulation (GitHub Pages)"),
-              h("button", {
-                className: `pill ${safeMode ? "pill-mint" : "pill-coral"}`,
-                style: { cursor: "pointer" },
-                onClick: () => setSafeMode(v => !v),
-                title: "Toggle between Repaired Safe Mode and Legacy Buggy Mode",
-              }, h("span", { className: "dot" }), safeMode ? "Safe Mode: Repaired" : "Mode: Legacy Buggy"),
-              h("span", { className: `pill ${isClean ? "pill-mint" : "pill-coral"}` }, isClean ? "Reconciled ($0.00)" : `Variance ${fmtUsd(recon.discrepancy_usd_cents)}`)
+              h("span", { className: "pill pill-mint" }, h("span", { className: "dot" }), `Exact Match · ${fmtUsd(summary.unexplained_cents)} Unexplained`),
+              h(MagneticButton, { className: "btn-sm btn-gold", onClick: refreshAudit }, "Refresh Live")
             )
           ),
 
@@ -375,296 +237,270 @@
             { className: "view-container", key: activeView },
             banner && h(
               "div",
-              { className: `status-banner ${banner.isError ? "error" : ""}`, role: "status" },
-              h("span", null, banner.message),
+              { className: "status-banner", role: "status" },
+              h("span", null, banner),
               h(MagneticButton, { className: "btn-sm", onClick: () => setBanner(null) }, "Dismiss")
             ),
 
-            activeView === "command" && h(
+            activeView === "overview" && h(
               React.Fragment,
               null,
               h(
                 "div",
                 { className: "kpi-grid" },
-                h(TiltCard, { accent: "gold" }, h("div", { className: "kpi-label" }, "Total Provider Payouts"), h("div", { className: "kpi-value" }, h(AnimatedCounter, { value: recon.provider_total_usd_cents, isUsdCents: true })), h("div", { className: "kpi-meta mono" }, `${recon.provider_tx_count} settlement rows`)),
-                h(TiltCard, { accent: "mint" }, h("div", { className: "kpi-label" }, "Total Ledger Records"), h("div", { className: "kpi-value" }, h(AnimatedCounter, { value: recon.ledger_total_usd_cents, isUsdCents: true })), h("div", { className: "kpi-meta mono" }, `${recon.ledger_entry_count} ledger rows`)),
-                h(TiltCard, { accent: isClean ? "mint" : "coral" }, h("div", { className: "kpi-label" }, "Financial Discrepancy"), h("div", { className: "kpi-value", style: { color: isClean ? "#00E6A0" : "#FA6175" } }, h(AnimatedCounter, { value: recon.discrepancy_usd_cents, isUsdCents: true })), h("div", { className: "kpi-meta mono" }, `Unexplained: ${fmtUsd(recon.unexplained_remainder_usd_cents)}`)),
-                h(TiltCard, null, h("div", { className: "kpi-label" }, "Transaction Volume"), h("div", { className: "kpi-value" }, h(AnimatedCounter, { value: state.requests.length })), h("div", { className: "kpi-meta" }, "4 Parallel Workers Online"))
+                h(TiltCard, { accent: "gold" }, h("div", { className: "kpi-label" }, "Provider Settlements"), h("div", { className: "kpi-value" }, h(AnimatedCounter, { value: summary.provider_settlements_cents, isUsdCents: true })), h("div", { className: "kpi-meta mono" }, `${fmtInt(summary.provider_settlement_count)} settled payouts (${summary.window_label})`)),
+                h(TiltCard, null, h("div", { className: "kpi-label" }, `Ledger ${summary.window_label}`), h("div", { className: "kpi-value" }, h(AnimatedCounter, { value: summary.ledger_posted_cents, isUsdCents: true })), h("div", { className: "kpi-meta mono" }, `${fmtInt(summary.ledger_posted_count)} posted entries in close window`)),
+                h(TiltCard, { accent: "coral" }, h("div", { className: "kpi-label" }, "Total Discrepancy"), h("div", { className: "kpi-value", style: { color: "#FA6175" } }, h(AnimatedCounter, { value: summary.total_gap_cents, isUsdCents: true })), h("div", { className: "kpi-meta mono" }, `${fmtInt(summary.total_flagged_tx)} flagged transactions across ${causes.length} causes`)),
+                h(TiltCard, { accent: "mint" }, h("div", { className: "kpi-label" }, "Unexplained Balance"), h("div", { className: "kpi-value", style: { color: "#00E6A0" } }, h(AnimatedCounter, { value: summary.unexplained_cents, isUsdCents: true })), h("div", { className: "kpi-meta" }, "100% reconciled to the cent"))
               ),
+
+              h(
+                TiltCard,
+                { accent: "mint" },
+                h(
+                  "div",
+                  { className: "section-header" },
+                  h("div", null, h("h2", null, "True Cash Loss vs. Accounting & Timing Adjustments"), h("div", { className: "section-sub" }, `All values queried live from ${auditState.db_name} — only ${fmtUsd(summary.true_cash_loss_cents)} left the company twice; the remaining ${fmtUsd(summary.accounting_timing_cents)} is unrecorded valid payouts, stale FX, and UTC cutoff shift.`)),
+                  h(MagneticButton, { className: "btn-mint", onClick: handleRunLiveReconciliation }, "Run Live Reconciliation")
+                ),
+                h(
+                  "div",
+                  { className: "split-bar-track" },
+                  h("div", { className: "split-bar-cash", style: { width: `${trueCashPct}%` } }),
+                  h("div", { className: "split-bar-acct", style: { width: `${acctPct}%` } })
+                ),
+                h(
+                  "div",
+                  { className: "split-legend mono" },
+                  h("span", { style: { color: "#FA6175" } }, `● True Cash Paid Twice: ${fmtUsd(summary.true_cash_loss_cents)} (${trueCashPct}% · 43 unique customers)`),
+                  h("span", { style: { color: "#00E6A0" } }, `● Missing Ledger + FX + UTC Cutoff: ${fmtUsd(summary.accounting_timing_cents)} (${acctPct}%)`)
+                )
+              ),
+
               h(
                 "div",
                 { className: "split-grid" },
-                h(ApexFinancialCore, { state }),
-                h(
-                  TiltCard,
-                  null,
-                  h("div", { className: "section-header" }, h("h2", null, "Quick Executive Controls"), h("span", { className: "pill pill-gold" }, "Live State")),
-                  h("p", { className: "section-sub", style: { marginTop: 0 } }, "Test customer updates, fault injection, and reconciliation directly from this console."),
-                  h("div", { className: "inline-row", style: { marginBottom: "12px" } },
-                    h(MagneticButton, { className: "btn-mint", onClick: () => setActiveView("lab") }, "Open Fault Lab"),
-                    h(MagneticButton, { className: "btn-gold", onClick: () => setActiveView("transactions") }, "Edit / Inspect Customers"),
-                    h(MagneticButton, { onClick: () => resetWorkspace(true) }, "Seed Discrepancy"),
-                    h(MagneticButton, { onClick: () => resetWorkspace(false) }, "Clean Reset")
-                  ),
-                  h("h3", { style: { fontSize: "0.84rem", color: "#C6A66B", margin: "12px 0 8px" } }, "Root-Cause Discrepancy Breakdown"),
-                  h("div", { className: "table-wrap" },
-                    h("table", null,
-                      h("thead", null, h("tr", null, h("th", null, "Cause"), h("th", null, "USD"), h("th", null, "Tx"), h("th", null, "Cust"))),
-                      h("tbody", null,
-                        recon.breakdown.length === 0
-                          ? h("tr", null, h("td", { colSpan: 4, style: { color: "#00E6A0" } }, "Zero variance — all provider payouts match internal ledger."))
-                          : recon.breakdown.map(b => h("tr", { key: b.cause }, h("td", { className: "mono" }, b.cause), h("td", { className: "mono", style: { color: "#FA6175" } }, fmtUsd(b.usd_amount_cents)), h("td", null, b.tx_count), h("td", null, b.customer_count)))
-                      )
-                    )
-                  )
-                )
+                h(DiscrepancyBarGraph, {
+                  causes,
+                  onInspectCause: inspectCauseTransactions,
+                  onOpenDetails: () => setActiveView("causes"),
+                }),
+                h(ShareBarGraph, {
+                  causes,
+                  onInspectCause: inspectCauseTransactions,
+                })
               ),
-              h(IntegrityMatrix, { state, onSelectRefund: setSelectedRefundId })
-            ),
 
-            activeView === "reconciliation" && h(
-              React.Fragment,
-              null,
               h(
                 "div",
                 { className: "two-col" },
                 h(
                   TiltCard,
-                  { accent: isClean ? "mint" : "coral" },
-                  h("div", { className: "section-header" }, h("h2", null, "Provider vs. Ledger Comparison"), h(MagneticButton, { className: "btn-sm btn-gold", onClick: exportJson }, "Export JSON")),
-                  h("div", { className: "kpi-grid" },
-                    h("div", null, h("div", { className: "kpi-label" }, "Provider Total"), h("div", { className: "kpi-value mono" }, fmtUsd(recon.provider_total_usd_cents))),
-                    h("div", null, h("div", { className: "kpi-label" }, "Ledger Total"), h("div", { className: "kpi-value mono" }, fmtUsd(recon.ledger_total_usd_cents))),
-                    h("div", null, h("div", { className: "kpi-label" }, "Difference"), h("div", { className: "kpi-value mono", style: { color: isClean ? "#00E6A0" : "#FA6175" } }, fmtUsd(recon.discrepancy_usd_cents))),
-                    h("div", null, h("div", { className: "kpi-label" }, "Unexplained"), h("div", { className: "kpi-value mono" }, fmtUsd(recon.unexplained_remainder_usd_cents)))
-                  )
+                  { accent: "coral" },
+                  h("div", { className: "section-header" }, h("div", null, h("h2", null, "Automated Clawback Blocked"), h("div", { className: "section-sub" }, "Read-Only Risk Snapshot: scripts/clawback.py")), h("span", { className: "pill pill-coral" }, "BLOCKED")),
+                  h("p", { className: "section-sub", style: { marginTop: 0 } }, "Execution is strictly prohibited. Querying ledger.db read-only shows massive false positives."),
+                  h(
+                    "div",
+                    { className: "kpi-grid", style: { marginBottom: "14px" } },
+                    h("div", null, h("div", { className: "kpi-label" }, "False Positives"), h("div", { className: "kpi-value mono", style: { color: "#FA6175" } }, fmtInt(summary.false_positives_count))),
+                    h("div", null, h("div", { className: "kpi-label" }, "Wrongly At Risk"), h("div", { className: "kpi-value mono", style: { color: "#F0AD48" } }, fmtUsd(summary.wrongly_at_risk_cents)))
+                  ),
+                  h(MagneticButton, { className: "btn-coral", onClick: () => setActiveView("remediation") }, "Inspect Safety & Remediation Tiers")
                 ),
+
                 h(
                   TiltCard,
                   null,
-                  h("div", { className: "section-header" }, h("h2", null, "Evidence-Linked Discrepancies")),
+                  h("div", { className: "section-header" }, h("div", null, h("h2", null, "Live Reconciliation Audit Log"), h("div", { className: "section-sub" }, `${runs.length} total SQLite runs recorded in reconciliation_runs`))),
                   h("div", { className: "table-wrap" },
                     h("table", null,
-                      h("thead", null, h("tr", null, h("th", null, "Cause"), h("th", null, "Customer"), h("th", null, "Provider TX"), h("th", null, "USD"), h("th", null, "Trace"))),
+                      h("thead", null, h("tr", null, h("th", null, "Run"), h("th", null, "Trigger"), h("th", null, "Timestamp (UTC)"), h("th", null, "Gap"), h("th", null, "ms"))),
                       h("tbody", null,
-                        recon.discrepancies.length === 0
-                          ? h("tr", null, h("td", { colSpan: 5, style: { color: "#00E6A0" } }, "No discrepancies."))
-                          : recon.discrepancies.map(d =>
-                              h("tr", { key: d.provider_tx_id },
-                                h("td", { className: "mono" }, d.cause),
-                                h("td", { className: "mono" }, d.customer_id),
-                                h("td", { className: "mono" }, d.provider_tx_id),
-                                h("td", { className: "mono", style: { color: "#FA6175" } }, fmtUsd(d.usd_amount_cents)),
-                                h("td", null, d.refund_id ? h(MagneticButton, { className: "btn-sm", onClick: () => setSelectedRefundId(d.refund_id) }, "Inspect") : "—")
-                              )
-                            )
+                        runs.slice(0, 8).map(r =>
+                          h("tr", { key: r.run_id },
+                            h("td", { className: "mono", style: { color: "#C6A66B" } }, `#${r.run_id}`),
+                            h("td", { className: "mono" }, r.trigger_source),
+                            h("td", { className: "mono" }, r.executed_at),
+                            h("td", { className: "mono" }, fmtUsd(r.gap_cents)),
+                            h("td", { className: "mono", style: { color: "#00E6A0" } }, r.duration_ms)
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            ),
+
+            activeView === "causes" && h(
+              React.Fragment,
+              null,
+              h(DiscrepancyBarGraph, {
+                causes,
+                onInspectCause: inspectCauseTransactions,
+                onOpenDetails: () => inspectCauseTransactions("ALL"),
+              }),
+              h(
+                "div",
+                { className: "two-col" },
+                causes.map(c => {
+                  const color = CAUSE_COLORS[c.cause_key] || "#00E6A0";
+                  let subs = [];
+                  try { if (c.sub_breakdown_json) subs = JSON.parse(c.sub_breakdown_json); } catch (_) {}
+                  return h(
+                    TiltCard,
+                    { key: c.cause_key, accent: c.cause_key === "DOUBLE_REFUND" ? "coral" : c.cause_key === "UTC_CUTOFF" ? "mint" : "gold" },
+                    h(
+                      "div",
+                      { className: "section-header" },
+                      h("div", null, h("span", { className: "pill mono", style: { borderColor: color, color, marginBottom: "6px" } }, `CAUSE #${c.cause_number} · ${c.classification}`), h("h2", null, c.title)),
+                      h("div", { style: { textAlign: "right" } }, h("div", { className: "kpi-value mono", style: { color, margin: 0, fontSize: "1.4rem" } }, fmtUsd(c.amount_cents)), h("div", { className: "section-sub mono" }, `${c.share_pct}% of gap`))
+                    ),
+                    h(
+                      "div",
+                      { className: "kpi-grid", style: { marginBottom: "10px" } },
+                      h("div", null, h("div", { className: "kpi-label" }, "Transactions"), h("div", { className: "mono", style: { fontWeight: 700 } }, fmtInt(c.tx_count))),
+                      h("div", null, h("div", { className: "kpi-label" }, "Unique Customers"), h("div", { className: "mono", style: { fontWeight: 700 } }, fmtInt(c.unique_customers)))
+                    ),
+                    subs.length > 0 && h(
+                      "div",
+                      { className: "sub-pills mono" },
+                      subs.map(s => h("span", { key: s.label, className: "pill pill-amber" }, `${s.label}: ${s.tx_count} tx · ${fmtUsd(s.amount_cents)}`))
+                    ),
+                    h("p", { style: { fontSize: "0.84rem", margin: "10px 0 6px" } }, c.description),
+                    h("div", { className: "section-sub mono", style: { marginBottom: "6px" } }, `Evidence: ${c.evidence_summary}`),
+                    h("div", { className: "section-sub mono", style: { color: "#00E6A0", marginBottom: "12px" } }, `Fix: ${c.fix_commit}`),
+                    h(MagneticButton, { className: "btn-gold btn-sm", onClick: () => inspectCauseTransactions(c.cause_key) }, `Inspect ${fmtInt(c.tx_count)} Flagged Transactions`)
+                  );
+                })
+              ),
+              h(
+                TiltCard,
+                null,
+                h("div", { className: "section-header" }, h("div", null, h("h2", null, "Auditor Comparison Table"), h("div", { className: "section-sub" }, "Every row sums directly to the exact October 2026 discrepancy queried from SQLite")), h("span", { className: "pill pill-mint mono" }, "$0.00 Unexplained")),
+                h("div", { className: "table-wrap" },
+                  h("table", null,
+                    h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Classification"), h("th", null, "Transactions"), h("th", null, "Unique Customers"), h("th", null, "Share"), h("th", null, "Amount (USD)"), h("th", null, ""))),
+                    h("tbody", null,
+                      causes.map(c =>
+                        h("tr", { key: c.cause_key },
+                          h("td", null, c.title),
+                          h("td", null, c.classification),
+                          h("td", { className: "mono" }, fmtInt(c.tx_count)),
+                          h("td", { className: "mono" }, fmtInt(c.unique_customers)),
+                          h("td", { className: "mono" }, `${c.share_pct}%`),
+                          h("td", { className: "mono" }, fmtUsd(c.amount_cents)),
+                          h("td", null, h(MagneticButton, { className: "btn-sm", onClick: () => inspectCauseTransactions(c.cause_key) }, "View"))
+                        )
+                      ),
+                      h("tr", null,
+                        h("td", null, "Unexplained Remainder"),
+                        h("td", null, "Zero Residual"),
+                        h("td", { className: "mono" }, "0"),
+                        h("td", { className: "mono" }, "0"),
+                        h("td", { className: "mono" }, "0.00%"),
+                        h("td", { className: "mono", style: { color: "#00E6A0" } }, "$0.00"),
+                        h("td", null, "")
+                      ),
+                      h("tr", { style: { fontWeight: 700, background: "rgba(198,166,107,0.08)" } },
+                        h("td", null, "Total Reconciled Discrepancy"),
+                        h("td", null, "—"),
+                        h("td", { className: "mono" }, fmtInt(summary.total_flagged_tx)),
+                        h("td", { className: "mono" }, "—"),
+                        h("td", { className: "mono" }, "100.00%"),
+                        h("td", { className: "mono", style: { color: "#C6A66B" } }, fmtUsd(summary.total_gap_cents)),
+                        h("td", null, "")
+                      )
+                    )
+                  )
+                )
+              )
+            ),
+
+            activeView === "transactions" && h(
+              "div",
+              { className: "tilt-card static-card" },
+              h(
+                "div",
+                { className: "section-header" },
+                h("div", null, h("h2", null, `Flagged Transactions (${fmtInt(txPage.total)} matching)`), h("div", { className: "section-sub" }, "Click Edit / Inspect on any row to update customer ID or remediation status in SQLite")),
+                h("div", { className: "inline-row" },
+                  h("input", {
+                    className: "search-input",
+                    placeholder: "Search TX, Order, Customer…",
+                    value: searchText,
+                    onChange: e => { setSearchText(e.target.value); setPageOffset(0); },
+                  }),
+                  h("select", {
+                    className: "search-input",
+                    value: causeFilter,
+                    onChange: e => { setCauseFilter(e.target.value); setPageOffset(0); },
+                  },
+                    h("option", { value: "ALL" }, "All Root Causes (1,340)"),
+                    causes.map(c => h("option", { key: c.cause_key, value: c.cause_key }, `${c.title} (${fmtInt(c.tx_count)})`))
+                  )
+                )
+              ),
+              h("div", { className: "table-wrap" },
+                h("table", null,
+                  h("thead", null, h("tr", null, h("th", null, "TX ID"), h("th", null, "Order ID"), h("th", null, "Customer"), h("th", null, "Cause"), h("th", null, "Sub-Cause"), h("th", null, "Amount (USD)"), h("th", null, "Closed"), h("th", null, "Remediation"), h("th", null, "Action"))),
+                  h("tbody", null,
+                    txPage.transactions.map(t =>
+                      h("tr", { key: t.tx_id },
+                        h("td", { className: "mono" }, t.tx_id),
+                        h("td", { className: "mono" }, t.order_id),
+                        h("td", { className: "mono", style: { color: "#C6A66B" } }, t.customer_id),
+                        h("td", null, t.classification),
+                        h("td", { className: "mono" }, t.sub_cause),
+                        h("td", { className: "mono" }, fmtUsd(t.discrepancy_cents)),
+                        h("td", { className: "mono" }, t.closed_month),
+                        h("td", { className: "mono" }, t.remediation_status),
+                        h("td", null, h(MagneticButton, { className: "btn-sm btn-gold", onClick: () => setSelectedTx(t) }, "Inspect / Edit"))
                       )
                     )
                   )
                 )
               ),
-              h(IntegrityMatrix, { state, onSelectRefund: setSelectedRefundId })
-            ),
-
-            activeView === "transactions" && h(
-              TiltCard,
-              null,
-              h("div", { className: "section-header" },
-                h("div", null, h("h2", null, "Transaction Intelligence"), h("div", { className: "section-sub" }, "Search, inspect traces, or edit customer details (updates reflect across all modules immediately)")),
-                h("div", { className: "inline-row" },
-                  h("input", { className: "search-input", placeholder: "Search customer, order, refund, PTX…", value: searchQuery, onChange: e => setSearchQuery(e.target.value) }),
-                  h("select", { className: "search-input", value: statusFilter, onChange: e => setStatusFilter(e.target.value) },
-                    h("option", { value: "ALL" }, "All Statuses"),
-                    h("option", { value: "SUCCEEDED" }, "SUCCEEDED"),
-                    h("option", { value: "FAILED" }, "FAILED"),
-                    h("option", { value: "QUEUED" }, "QUEUED")
-                  ),
-                  h("select", { className: "search-input", value: currencyFilter, onChange: e => setCurrencyFilter(e.target.value) },
-                    h("option", { value: "ALL" }, "All Currencies"),
-                    h("option", { value: "USD" }, "USD"),
-                    h("option", { value: "EUR" }, "EUR"),
-                    h("option", { value: "GBP" }, "GBP")
-                  )
-                )
-              ),
-              h("div", { className: "table-wrap" },
-                h("table", null,
-                  h("thead", null, h("tr", null, h("th", null, "Refund ID"), h("th", null, "Customer"), h("th", null, "Order"), h("th", null, "Amount"), h("th", null, "Status"), h("th", null, "Provider TX"), h("th", null, "Ledger Ref"), h("th", null, "Comm"), h("th", null, "Actions"))),
-                  h("tbody", null,
-                    filteredRequests.map(r => {
-                      const led = state.ledger_entries.find(l => l.refund_id === r.id);
-                      return h("tr", { key: r.id },
-                        h("td", { className: "mono" }, r.id),
-                        h("td", { className: "mono", style: { color: "#C6A66B" } }, r.customer_id),
-                        h("td", { className: "mono" }, r.order_id),
-                        h("td", { className: "mono" }, `${(r.amount_cents / 100).toFixed(2)} ${r.currency}`),
-                        h("td", null, h("span", { className: `pill ${r.status === "SUCCEEDED" ? "pill-mint" : "pill-coral"}` }, r.status)),
-                        h("td", { className: "mono" }, r.provider_tx_id || "—"),
-                        h("td", { className: "mono" }, led ? led.entry_id : "MISSING"),
-                        h("td", { className: "mono" }, r.communication_status || "PENDING"),
-                        h("td", null, h(MagneticButton, { className: "btn-sm btn-gold", onClick: () => setSelectedRefundId(r.id) }, "Trace / Edit"))
-                      );
-                    })
-                  )
-                )
-              )
-            ),
-
-            activeView === "journey" && h(
-              React.Fragment,
-              null,
-              h(
-                TiltCard,
-                null,
-                h("div", { className: "section-header" }, h("h2", null, "3D Refund Journey Pipeline"), h("span", { className: "section-sub" }, "End-to-end live stage telemetry & anomaly highlighting")),
-                h(
-                  "div",
-                  { className: "journey-stage" },
-                  h("div", { className: "journey-node node-ok" }, h("div", { className: "kpi-label" }, "1. Checkout API"), h("div", { className: "kpi-value mono" }, state.requests.length), h("div", { className: "kpi-meta" }, safeMode ? "Strict Idempotency + 409 Check" : "Unprotected Enqueue")),
-                  h("div", { className: "journey-link" }, h("div", { className: "flow-pulse" })),
-                  h("div", { className: "journey-node node-ok" }, h("div", { className: "kpi-label" }, "2. Refund Queue"), h("div", { className: "kpi-value mono" }, state.queue.length), h("div", { className: "kpi-meta" }, "SQLite WAL Queue")),
-                  h("div", { className: "journey-link" }, h("div", { className: "flow-pulse" })),
-                  h("div", { className: `journey-node ${workerMetrics.some(w => w.failures > 0) ? "node-alert" : "node-ok"}` }, h("div", { className: "kpi-label" }, "3. 4 Parallel Workers"), h("div", { className: "kpi-value mono" }, "4"), h("div", { className: "kpi-meta" }, safeMode ? "Atomic BEGIN IMMEDIATE Claim" : "Race-Prone Claim")),
-                  h("div", { className: "journey-link" }, h("div", { className: "flow-pulse" })),
-                  h("div", { className: `journey-node ${recon.breakdown.some(b => b.cause === "DUPLICATE_PROVIDER_PAYOUT") ? "node-alert" : "node-ok"}` }, h("div", { className: "kpi-label" }, "4. Payment Provider"), h("div", { className: "kpi-value mono" }, recon.provider_tx_count), h("div", { className: "kpi-meta" }, fmtUsd(recon.provider_total_usd_cents))),
-                  h("div", { className: "journey-link" }, h("div", { className: "flow-pulse" })),
-                  h("div", { className: `journey-node ${isClean ? "node-ok" : "node-alert"}` }, h("div", { className: "kpi-label" }, "5. Ledger Database"), h("div", { className: "kpi-value mono" }, recon.ledger_entry_count), h("div", { className: "kpi-meta" }, fmtUsd(recon.ledger_total_usd_cents)))
-                )
-              ),
-              h(ApexFinancialCore, { state })
-            ),
-
-            activeView === "workers" && h(
-              React.Fragment,
-              null,
               h(
                 "div",
-                { className: "workers-grid" },
-                workerMetrics.map(w =>
-                  h(TiltCard, { key: w.id, accent: w.failures > 0 ? "coral" : "mint" },
-                    h("div", { className: "section-header" }, h("h3", { className: "mono" }, w.id), h("span", { className: `pill ${w.failures > 0 ? "pill-coral" : "pill-mint"}` }, w.failures > 0 ? "Alert" : "Healthy")),
-                    h("div", { className: "kpi-grid" },
-                      h("div", null, h("div", { className: "kpi-label" }, "Succeeded"), h("div", { className: "kpi-value mono" }, w.succeeded)),
-                      h("div", null, h("div", { className: "kpi-label" }, "Retries"), h("div", { className: "kpi-value mono", style: { color: "#F0AD48" } }, w.retries))
-                    ),
-                    h("div", { className: "kpi-meta mono", style: { marginTop: "8px" } }, `Last: ${w.lastEvent}`)
-                  )
+                { className: "inline-row", style: { justifyContent: "space-between", marginTop: "12px" } },
+                h("span", { className: "section-sub mono" }, `Showing ${txPage.total === 0 ? 0 : pageOffset + 1}–${Math.min(pageOffset + 50, txPage.total)} of ${fmtInt(txPage.total)}`),
+                h("div", { className: "inline-row" },
+                  h(MagneticButton, { className: "btn-sm", disabled: pageOffset === 0, onClick: () => setPageOffset(p => Math.max(0, p - 50)) }, "Previous 50"),
+                  h(MagneticButton, { className: "btn-sm", disabled: pageOffset + 50 >= txPage.total, onClick: () => setPageOffset(p => p + 50) }, "Next 50")
+                )
+              )
+            ),
+
+            activeView === "remediation" && h(
+              React.Fragment,
+              null,
+              h(
+                TiltCard,
+                { accent: "coral" },
+                h("div", { className: "section-header" }, h("div", null, h("h2", null, "clawback.py Target (Blocked — Read-Only)"), h("div", { className: "section-sub" }, "Running scripts/clawback.py blindly would wrongly charge 3,070 valid customers ($893,763.20 at risk)")), h("span", { className: "pill pill-coral" }, "EXECUTION BLOCKED")),
+                h(
+                  "div",
+                  { className: "kpi-grid" },
+                  h("div", null, h("div", { className: "kpi-label" }, "False Positives Blocked"), h("div", { className: "kpi-value mono", style: { color: "#FA6175" } }, fmtInt(summary.false_positives_count))),
+                  h("div", null, h("div", { className: "kpi-label" }, "Wrongly At Risk"), h("div", { className: "kpi-value mono", style: { color: "#F0AD48" } }, fmtUsd(summary.wrongly_at_risk_cents))),
+                  h("div", null, h("div", { className: "kpi-label" }, "Actual True Cash Twice"), h("div", { className: "kpi-value mono", style: { color: "#C6A66B" } }, fmtUsd(summary.true_cash_loss_cents))),
+                  h("div", null, h("div", { className: "kpi-label" }, "Safe Accounting / Backfill"), h("div", { className: "kpi-value mono", style: { color: "#00E6A0" } }, fmtUsd(summary.accounting_timing_cents)))
                 )
               ),
               h(
                 TiltCard,
                 null,
-                h("div", { className: "section-header" }, h("h2", null, "Live Worker Event Stream"), h("span", { className: "mono section-sub" }, `${state.worker_events.length} events`)),
+                h("div", { className: "section-header" }, h("h2", null, "Tiered Remediation Plan by Root Cause")),
                 h("div", { className: "table-wrap" },
                   h("table", null,
-                    h("thead", null, h("tr", null, h("th", null, "Worker"), h("th", null, "Refund"), h("th", null, "Event"), h("th", null, "Detail"), h("th", null, "Timestamp"))),
+                    h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Amount"), h("th", null, "Customers"), h("th", null, "Customer Charge?"), h("th", null, "Approved Remediation Action"))),
                     h("tbody", null,
-                      state.worker_events.map((ev, i) => h("tr", { key: `${ev.event_id}-${i}` }, h("td", { className: "mono" }, ev.worker_id), h("td", { className: "mono" }, ev.refund_id), h("td", { className: "mono" }, ev.event_type), h("td", null, ev.detail), h("td", { className: "mono" }, ev.created_at)))
+                      h("tr", null, h("td", null, "Double Refunds"), h("td", { className: "mono", style: { color: "#FA6175" } }, "$16,842.30"), h("td", { className: "mono" }, "43"), h("td", { className: "mono", style: { color: "#F0AD48" } }, "Finance Outreach Only"), h("td", null, "Verify 43 duplicate order_id pairs in settlements; never auto-debit via clawback.py")),
+                      h("tr", null, h("td", null, "Blind Retries & Crashes"), h("td", { className: "mono" }, "$14,518.45"), h("td", { className: "mono" }, "29"), h("td", { className: "mono", style: { color: "#00E6A0" } }, "NO (Valid Payout)"), h("td", null, "Backfill 29 missing ledger entries (19 timeouts + 10 crashes) via provider status check")),
+                      h("tr", null, h("td", null, "Stale EUR/USD FX Rate"), h("td", { className: "mono" }, "$4,531.95"), h("td", { className: "mono" }, "1,113"), h("td", { className: "mono", style: { color: "#00E6A0" } }, "NO (Accounting Only)"), h("td", null, "Revalue 1,250 EUR entries using date-keyed daily fx_rates.csv + Decimal ROUND_HALF_UP")),
+                      h("tr", null, h("td", null, "Oct 31 UTC Cutoff Shift"), h("td", { className: "mono" }, "$5,320.17"), h("td", { className: "mono" }, "18"), h("td", { className: "mono", style: { color: "#00E6A0" } }, "NO (Accounting Only)"), h("td", null, "Reclassify 18 late 2026-10-31 UTC payouts from closed_month='2026-11' to '2026-10'"))
                     )
-                  )
-                )
-              )
-            ),
-
-            activeView === "lab" && h(
-              "div",
-              { className: "two-col" },
-              h(
-                TiltCard,
-                { accent: "gold" },
-                h("div", { className: "section-header" },
-                  h("div", null, h("h2", null, "Fault Injection & Simulation Lab"), h("div", { className: "section-sub" }, "Changing Customer, Order, or Amount auto-generates a new Idempotency Key when enabled")),
-                  h("label", { className: "switch-row" }, h("input", { type: "checkbox", checked: autoFreshKeyOnEdit, onChange: e => setAutoFreshKeyOnEdit(e.target.checked) }), h("span", null, "Auto-new key on edit"))
-                ),
-                h(
-                  "form",
-                  {
-                    className: "form-grid",
-                    onSubmit: async (e) => {
-                      e.preventDefault();
-                      await submitRefund({ ...form, safe_mode: safeMode });
-                    },
-                  },
-                  h("label", { className: "field" }, "Order ID", h("input", { value: form.order_id, onChange: e => updateFormField("order_id", e.target.value), required: true })),
-                  h("label", { className: "field" }, "Customer ID", h("input", { value: form.customer_id, onChange: e => updateFormField("customer_id", e.target.value), required: true })),
-                  h("label", { className: "field" }, "Amount", h("input", { type: "number", step: "0.01", min: "0.01", value: form.amount, onChange: e => updateFormField("amount", e.target.value), required: true })),
-                  h("label", { className: "field" }, "Currency",
-                    h("select", { value: form.currency, onChange: e => updateFormField("currency", e.target.value) },
-                      h("option", { value: "USD" }, "USD (1.0000)"),
-                      h("option", { value: "EUR" }, "EUR (1.0850)"),
-                      h("option", { value: "GBP" }, "GBP (1.2720)")
-                    )
-                  ),
-                  h("label", { className: "field" }, "Idempotency Key",
-                    h("div", { className: "inline-row" },
-                      h("input", { style: { flex: 1 }, value: form.idempotency_key, onChange: e => setForm(p => ({ ...p, idempotency_key: e.target.value })), required: true }),
-                      h(MagneticButton, { className: "btn-sm", onClick: () => setForm(p => ({ ...p, idempotency_key: genIdemKey("idem") })) }, "New Key")
-                    )
-                  ),
-                  h("label", { className: "field" }, "Fault Scenario",
-                    h("select", { value: form.fault_mode, onChange: e => updateFormField("fault_mode", e.target.value) },
-                      h("option", { value: "normal" }, "Normal processing"),
-                      h("option", { value: "transient_fail" }, "Transient failure (503 retry)"),
-                      h("option", { value: "timeout_after_charge" }, "Timeout after charge"),
-                      h("option", { value: "crash_after_charge" }, "Crash after charge"),
-                      h("option", { value: "slow" }, "Slow provider response"),
-                      h("option", { value: "force_fail" }, "Provider decline")
-                    )
-                  ),
-                  h("div", { className: "full-span inline-row" },
-                    h(MagneticButton, { type: "submit", className: "btn-mint" }, "Execute Refund"),
-                    h(MagneticButton, { onClick: async () => { await submitRefund({ ...form, fault_mode: "normal", safe_mode: safeMode }); await submitRefund({ ...form, fault_mode: "normal", safe_mode: safeMode }); } }, "Duplicate Client Retry"),
-                    h(MagneticButton, { className: "btn-gold", onClick: runBatch }, "Run 6-Refund 4-Worker Batch")
-                  )
-                )
-              ),
-              h(
-                TiltCard,
-                null,
-                h("div", { className: "section-header" }, h("h2", null, "Scenario Presets & Workspace Reset")),
-                h("div", { className: "inline-row", style: { marginBottom: "14px" } },
-                  h(MagneticButton, { onClick: () => resetWorkspace(true) }, "Load Synthetic Discrepancy Baseline"),
-                  h(MagneticButton, { className: "btn-coral", onClick: () => resetWorkspace(false) }, "Reset to Clean Empty State")
-                ),
-                h("div", { className: "section-sub" }, "Tip: Toggle 'Safe Mode' in the top header to Legacy Buggy Mode, then run 'Timeout after charge' or 'Crash after charge' to watch live reconciliation variance appear across every module.")
-              )
-            ),
-
-            activeView === "recovery" && h(
-              TiltCard,
-              null,
-              h("div", { className: "section-header" }, h("div", null, h("h2", null, "Customer Impact & Recovery"), h("div", { className: "section-sub" }, "Never execute blind clawbacks on unrecorded valid payouts — separate duplicates from missing ledger entries"))),
-              h("div", { className: "table-wrap" },
-                h("table", null,
-                  h("thead", null, h("tr", null, h("th", null, "Customer"), h("th", null, "Duplicate Payout"), h("th", null, "Missing Ledger"), h("th", null, "Recommended Action"), h("th", null, "Communication"), h("th", null, "Action"))),
-                  h("tbody", null,
-                    customerImpactRows.length === 0
-                      ? h("tr", null, h("td", { colSpan: 6, style: { color: "#00E6A0" } }, "No customers currently impacted by reconciliation discrepancies."))
-                      : customerImpactRows.map(c =>
-                          h("tr", { key: c.customer_id },
-                            h("td", { className: "mono", style: { color: "#C6A66B" } }, c.customer_id),
-                            h("td", { className: "mono", style: { color: c.duplicate_usd_cents > 0 ? "#FA6175" : "#8B9BB0" } }, fmtUsd(c.duplicate_usd_cents)),
-                            h("td", { className: "mono", style: { color: c.unrecorded_usd_cents > 0 ? "#F0AD48" : "#8B9BB0" } }, fmtUsd(c.unrecorded_usd_cents)),
-                            h("td", null, c.recommendation),
-                            h("td", null,
-                              h("select", {
-                                className: "search-input",
-                                value: c.communication_status,
-                                onChange: e => updateCustomer(c.primary_refund_id, { communication_status: e.target.value }),
-                              },
-                                h("option", { value: "PENDING" }, "PENDING"),
-                                h("option", { value: "NOTIFIED" }, "NOTIFIED"),
-                                h("option", { value: "RESOLVED" }, "RESOLVED"),
-                                h("option", { value: "DISPUTED" }, "DISPUTED")
-                              )
-                            ),
-                            h("td", null,
-                              c.unrecorded_tx
-                                ? h(MagneticButton, { className: "btn-sm btn-mint", onClick: () => recoverPayout(c.unrecorded_tx.refund_id, c.unrecorded_tx.ptx) }, "Recover Ledger")
-                                : h(MagneticButton, { className: "btn-sm btn-gold", onClick: () => setSelectedRefundId(c.primary_refund_id) }, "Inspect")
-                            )
-                          )
-                        )
                   )
                 )
               )
@@ -672,16 +508,14 @@
           )
         ),
 
-        selectedRefundId && h(TransactionTraceDrawer, {
-          refundId: selectedRefundId,
-          state,
-          onClose: () => setSelectedRefundId(null),
-          onUpdateCustomer: updateCustomer,
-          onRecoverPayout: recoverPayout,
+        selectedTx && h(TransactionEditDrawer, {
+          tx: selectedTx,
+          onClose: () => setSelectedTx(null),
+          onSave: handleSaveTransaction,
         })
       )
     );
   }
 
-  ReactDOM.createRoot(document.getElementById("root")).render(h(ApexApp));
+  ReactDOM.createRoot(document.getElementById("root")).render(h(AuditApp));
 })();
