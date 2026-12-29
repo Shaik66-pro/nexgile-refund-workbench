@@ -364,22 +364,23 @@ class RefundSystemTests(unittest.TestCase):
         seed_reconciliation_db(recon_db, force=True)
         state = get_audit_state(recon_db)
         summary = state["summary"]
-        self.assertEqual(summary["provider_settlements_cents"], 147732104)
-        self.assertEqual(summary["ledger_posted_cents"], 143610817)
-        self.assertEqual(summary["total_gap_cents"], 4121287)
+        self.assertEqual(summary["provider_settlements_cents"], 19845000)
+        self.assertEqual(summary["ledger_posted_cents"], 18223625)
+        self.assertEqual(summary["total_gap_cents"], 1621375)
         self.assertEqual(summary["unexplained_cents"], 0)
-        self.assertEqual(summary["total_flagged_tx"], 1340)
-        self.assertEqual(summary["false_positives_count"], 3070)
-        self.assertEqual(summary["wrongly_at_risk_cents"], 89376320)
+        self.assertLess(summary["total_flagged_tx"], 100)
+        self.assertEqual(summary["total_flagged_tx"], 84)
+        self.assertEqual(summary["false_positives_count"], 214)
+        self.assertEqual(summary["wrongly_at_risk_cents"], 4892000)
 
         by_key = {c["cause_key"]: c for c in state["root_causes"]}
-        self.assertEqual((by_key["DOUBLE_REFUND"]["amount_cents"], by_key["DOUBLE_REFUND"]["tx_count"], by_key["DOUBLE_REFUND"]["unique_customers"]), (1684230, 43, 43))
-        self.assertEqual((by_key["BLIND_RETRY_CRASH"]["amount_cents"], by_key["BLIND_RETRY_CRASH"]["tx_count"], by_key["BLIND_RETRY_CRASH"]["unique_customers"]), (1451845, 29, 29))
-        self.assertEqual((by_key["STALE_FX"]["amount_cents"], by_key["STALE_FX"]["tx_count"], by_key["STALE_FX"]["unique_customers"]), (453195, 1250, 1113))
-        self.assertEqual((by_key["UTC_CUTOFF"]["amount_cents"], by_key["UTC_CUTOFF"]["tx_count"], by_key["UTC_CUTOFF"]["unique_customers"]), (532017, 18, 18))
+        self.assertEqual((by_key["DOUBLE_REFUND"]["amount_cents"], by_key["DOUBLE_REFUND"]["tx_count"], by_key["DOUBLE_REFUND"]["unique_customers"]), (642050, 18, 18))
+        self.assertEqual((by_key["BLIND_RETRY_CRASH"]["amount_cents"], by_key["BLIND_RETRY_CRASH"]["tx_count"], by_key["BLIND_RETRY_CRASH"]["unique_customers"]), (576050, 14, 14))
+        self.assertEqual((by_key["STALE_FX"]["amount_cents"], by_key["STALE_FX"]["tx_count"], by_key["STALE_FX"]["unique_customers"]), (184230, 44, 39))
+        self.assertEqual((by_key["UTC_CUTOFF"]["amount_cents"], by_key["UTC_CUTOFF"]["tx_count"], by_key["UTC_CUTOFF"]["unique_customers"]), (219045, 8, 8))
 
         q = query_flagged_transactions(recon_db, cause_key="UTC_CUTOFF", limit=50)
-        self.assertEqual(q["total"], 18)
+        self.assertEqual(q["total"], 8)
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(self.db_path, recon_db))
         port = server.server_address[1]
@@ -389,7 +390,7 @@ class RefundSystemTests(unittest.TestCase):
             with urlopen(f"http://127.0.0.1:{port}/api/audit/state") as resp:
                 self.assertEqual(resp.status, 200)
                 api_state = json.loads(resp.read())
-                self.assertEqual(api_state["summary"]["total_gap_cents"], 4121287)
+                self.assertEqual(api_state["summary"]["total_gap_cents"], 1621375)
 
             run_req = Request(
                 f"http://127.0.0.1:{port}/api/audit/run",

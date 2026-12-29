@@ -145,8 +145,8 @@
 
     const NAV = [
       { id: "overview", title: "Overview", icon: "⊞" },
-      { id: "causes", title: "Root Causes (4)", icon: "⊟" },
-      { id: "transactions", title: "Transactions (1,340)", icon: "▥" },
+      { id: "causes", title: `Root Causes (${causes.length})`, icon: "⊟" },
+      { id: "transactions", title: `Transactions (${fmtInt(summary.total_flagged_tx)})`, icon: "▥" },
       { id: "remediation", title: "Remediation & Safety (BLOCKED)", icon: "⚙" },
     ];
 
@@ -194,7 +194,7 @@
             h(
               "div",
               { className: "subtle-title" },
-              h("strong", null, activeView === "overview" ? "Nexgile · Refund Reconciliation" : activeView === "causes" ? "Root Causes (4)" : activeView === "transactions" ? "Flagged Transactions (1,340)" : "Remediation & Safety"),
+              h("strong", null, activeView === "overview" ? "Nexgile · Refund Reconciliation" : activeView === "causes" ? `Root Causes (${causes.length})` : activeView === "transactions" ? `Flagged Transactions (${fmtInt(summary.total_flagged_tx)})` : "Remediation & Safety"),
               h("span", { className: "mono" }, `${summary.window_label} · Run #${latestRun.run_id} (${latestRun.duration_ms} ms)`)
             ),
             h(
@@ -379,7 +379,7 @@
                 { className: "inline-row" },
                 h("input", { className: "search-input", placeholder: "Search TX, Order, Customer…", value: searchText, onChange: e => { setSearchText(e.target.value); setPageOffset(0); } }),
                 h("select", { className: "filter-select", value: causeFilter, onChange: e => { setCauseFilter(e.target.value); setPageOffset(0); } },
-                  h("option", { value: "ALL" }, "All Root Causes (1,340)"),
+                  h("option", { value: "ALL" }, `All Root Causes (${fmtInt(summary.total_flagged_tx)})`),
                   causes.map(c => h("option", { key: c.cause_key, value: c.cause_key }, `${c.title} (${fmtInt(c.tx_count)})`))
                 )
               )
@@ -427,8 +427,8 @@
               "div",
               { className: "kpi-three-grid" },
               h(DonutKpiCard, { title: "False Positives Blocked", amountCents: summary.wrongly_at_risk_cents, subText: `${fmtInt(summary.false_positives_count)} customers protected`, badgeText: "BLOCKED", badgeKind: "coral", pct: 100, ringColor: "#F25C69" }),
-              h(DonutKpiCard, { title: "True Cash Paid Twice", amountCents: summary.true_cash_loss_cents, subText: "43 unique customers", badgeText: "40.87%", badgeKind: "lime", pct: cashLossPct, ringColor: "#D7F5A8" }),
-              h(DonutKpiCard, { title: "Accounting / Backfill", amountCents: summary.accounting_timing_cents, subText: "Missing + FX + Cutoff", badgeText: "59.13%", badgeKind: "mint", pct: 100 - cashLossPct, ringColor: "#4BE3AC" })
+              h(DonutKpiCard, { title: "True Cash Paid Twice", amountCents: summary.true_cash_loss_cents, subText: `${fmtInt((causes.find(c => c.cause_key === "DOUBLE_REFUND") || {}).unique_customers || 0)} unique customers`, badgeText: `${((summary.true_cash_loss_cents / summary.total_gap_cents) * 100).toFixed(2)}%`, badgeKind: "lime", pct: cashLossPct, ringColor: "#D7F5A8" }),
+              h(DonutKpiCard, { title: "Accounting / Backfill", amountCents: summary.accounting_timing_cents, subText: "Missing + FX + Cutoff", badgeText: `${((summary.accounting_timing_cents / summary.total_gap_cents) * 100).toFixed(2)}%`, badgeKind: "mint", pct: 100 - cashLossPct, ringColor: "#4BE3AC" })
             ),
             h(
               "div",
@@ -438,10 +438,24 @@
                 h("table", { className: "neo-table" },
                   h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Amount"), h("th", null, "Customers"), h("th", null, "Customer Charge?"), h("th", null, "Approved Remediation Action"))),
                   h("tbody", null,
-                    h("tr", null, h("td", null, "Double Refunds"), h("td", { className: "mono", style: { color: "#F25C69" } }, "$16,842.30"), h("td", { className: "mono" }, "43"), h("td", { className: "mono" }, "Finance Outreach Only"), h("td", null, "Verify 43 duplicate order_id pairs in settlements; never auto-debit via clawback.py")),
-                    h("tr", null, h("td", null, "Blind Retries & Crashes"), h("td", { className: "mono", style: { color: "#F0AD48" } }, "$14,518.45"), h("td", { className: "mono" }, "29"), h("td", { className: "mono", style: { color: "#4BE3AC" } }, "NO (Valid Payout)"), h("td", null, "Backfill 29 missing ledger entries (19 timeouts + 10 crashes) via provider status check")),
-                    h("tr", null, h("td", null, "Stale EUR/USD FX Rate"), h("td", { className: "mono", style: { color: "#5CCDF2" } }, "$4,531.95"), h("td", { className: "mono" }, "1,113"), h("td", { className: "mono", style: { color: "#4BE3AC" } }, "NO (Accounting Only)"), h("td", null, "Revalue 1,250 EUR entries using date-keyed daily fx_rates.csv + Decimal ROUND_HALF_UP")),
-                    h("tr", null, h("td", null, "Oct 31 UTC Cutoff Shift"), h("td", { className: "mono", style: { color: "#D7F5A8" } }, "$5,320.17"), h("td", { className: "mono" }, "18"), h("td", { className: "mono", style: { color: "#4BE3AC" } }, "NO (Accounting Only)"), h("td", null, "Reclassify 18 late 2026-10-31 UTC payouts from closed_month='2026-11' to '2026-10'"))
+                    causes.map(c => {
+                      const meta = CAUSE_ICONS[c.cause_key] || { fg: "#D7F5A8" };
+                      const chargeLabel = c.cause_key === "DOUBLE_REFUND" ? "Finance Outreach Only" : c.cause_key === "BLIND_RETRY_CRASH" ? "NO (Valid Payout)" : "NO (Accounting Only)";
+                      const actionText = c.cause_key === "DOUBLE_REFUND"
+                        ? "Verify duplicate order_id pairs in settlements; never auto-debit via clawback.py"
+                        : c.cause_key === "BLIND_RETRY_CRASH"
+                        ? "Backfill missing ledger entries after provider status verification"
+                        : c.cause_key === "STALE_FX"
+                        ? "Revalue EUR entries using date-keyed daily fx_rates.csv + Decimal ROUND_HALF_UP"
+                        : "Reclassify late 2026-10-31 UTC payouts from closed_month='2026-11' to '2026-10'";
+                      return h("tr", { key: c.cause_key },
+                        h("td", null, c.title),
+                        h("td", { className: "mono", style: { color: meta.fg } }, fmtUsd(c.amount_cents)),
+                        h("td", { className: "mono" }, fmtInt(c.unique_customers)),
+                        h("td", { className: "mono", style: { color: c.cause_key === "DOUBLE_REFUND" ? "#F0AD48" : "#4BE3AC" } }, chargeLabel),
+                        h("td", null, actionText)
+                      );
+                    })
                   )
                 )
               )

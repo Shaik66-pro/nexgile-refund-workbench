@@ -91,8 +91,34 @@
 
   function VerticalGroupedBarChart({ causes, onInspectCause }) {
     const [mode, setMode] = useState("causes"); // causes | subbreakdown
-    const maxCents = 1800000; // $18K top scale
-    const yTicks = ["$18K", "$13.5K", "$9K", "$4.5K", "$0K"];
+    const maxCents = 800000; // $8K top scale
+    const yTicks = ["$8K", "$6K", "$4K", "$2K", "$0K"];
+
+    const totalGap = Math.max(1, causes.reduce((acc, c) => acc + c.amount_cents, 0));
+    const subGroups = [];
+    for (const c of causes) {
+      let subs = [];
+      try { if (c.sub_breakdown_json) subs = JSON.parse(c.sub_breakdown_json); } catch (_) {}
+      if (subs.length > 0) {
+        for (const s of subs) {
+          subGroups.push({
+            key: c.cause_key,
+            label: s.label.includes("Timeout") ? "Timeouts" : "Crashes",
+            primaryCents: s.amount_cents,
+            secondaryPct: Number(((s.amount_cents / totalGap) * 100).toFixed(2)),
+            tooltip: `${s.label}: ${fmtUsd(s.amount_cents)} (${s.tx_count} tx)`,
+          });
+        }
+      } else {
+        subGroups.push({
+          key: c.cause_key,
+          label: CAUSE_SHORT[c.cause_key] || c.title,
+          primaryCents: c.amount_cents,
+          secondaryPct: c.share_pct,
+          tooltip: `${c.title}: ${fmtUsd(c.amount_cents)} (${fmtInt(c.tx_count)} tx)`,
+        });
+      }
+    }
 
     const groups = mode === "causes"
       ? causes.map(c => ({
@@ -102,13 +128,7 @@
           secondaryPct: c.share_pct,
           tooltip: `${c.title}: ${fmtUsd(c.amount_cents)} (${c.share_pct}%)`,
         }))
-      : [
-          { key: "DOUBLE_REFUND", label: "Double", primaryCents: 1684230, secondaryPct: 40.87, tooltip: "Double Refunds: $16,842.30 (43 tx)" },
-          { key: "BLIND_RETRY_CRASH", label: "Timeouts", primaryCents: 997090, secondaryPct: 24.19, tooltip: "Provider Timeouts: $9,970.90 (19 tx)" },
-          { key: "BLIND_RETRY_CRASH", label: "Crashes", primaryCents: 454755, secondaryPct: 11.03, tooltip: "Worker Crashes: $4,547.55 (10 tx)" },
-          { key: "STALE_FX", label: "EUR FX", primaryCents: 453195, secondaryPct: 11.0, tooltip: "Stale EUR/USD FX: $4,531.95 (1,250 tx)" },
-          { key: "UTC_CUTOFF", label: "Oct 31", primaryCents: 532017, secondaryPct: 12.91, tooltip: "Oct 31 UTC Cutoff: $5,320.17 (18 tx)" },
-        ];
+      : subGroups;
 
     return h(
       "div",

@@ -1,4 +1,4 @@
-"""SQLite Audit Workspace database (`data/reconciliation.db`) for the 4-cause $41,212.87 reconciliation."""
+"""SQLite Audit Workspace database (`data/reconciliation.db`) for the 4-cause reconciliation (<100 flagged tx)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 from ledger.db import BASE_DIR, get_connection
 
 RECON_DB_PATH = BASE_DIR / "data" / "reconciliation.db"
+EXPECTED_PROVIDER_CENTS = 19845000  # $198,450.00
 
 
 def _utc_human() -> str:
@@ -26,7 +27,6 @@ def _partition_cents(total_cents: int, count: int, base_min: int) -> list[int]:
         raise ValueError("total_cents too small for base_min * count")
     q, r = divmod(remainder, count)
     values = [base_min + q + (1 if i < r else 0) for i in range(count)]
-    # Add mild deterministic variation while preserving exact sum
     for i in range(0, count - 1, 2):
         step = min(values[i] - base_min, (i % 7) * 13 + 7)
         if step > 0:
@@ -102,12 +102,12 @@ def init_audit_schema(conn: sqlite3.Connection) -> None:
 
 
 def seed_reconciliation_db(db_path: Path | str = RECON_DB_PATH, force: bool = False) -> None:
-    """Seed `reconciliation.db` with the exact 4-cause $41,212.87 reconciliation dataset."""
+    """Seed `reconciliation.db` with the 84-transaction, $16,213.75 4-cause dataset."""
     conn = get_connection(db_path)
     try:
         init_audit_schema(conn)
-        existing = conn.execute("SELECT COUNT(*) AS c FROM root_causes").fetchone()["c"]
-        if existing > 0 and not force:
+        existing_row = conn.execute("SELECT provider_settlements_cents FROM audit_summary WHERE id = 1").fetchone()
+        if existing_row is not None and existing_row["provider_settlements_cents"] == EXPECTED_PROVIDER_CENTS and not force:
             return
 
         conn.executescript(
@@ -126,40 +126,40 @@ def seed_reconciliation_db(db_path: Path | str = RECON_DB_PATH, force: bool = Fa
                 id, window_label, provider_settlements_cents, provider_settlement_count,
                 ledger_posted_cents, ledger_posted_count, false_positives_count,
                 wrongly_at_risk_cents, clawback_blocked
-            ) VALUES (1, 'Aug–Oct 2026', 147732104, 11967, 143610817, 11877, 3070, 89376320, 1)
+            ) VALUES (1, 'Aug–Oct 2026', 19845000, 842, 18223625, 816, 214, 4892000, 1)
             """
         )
 
         causes = [
             (
                 "DOUBLE_REFUND", 1, "Double Refunds", "True Cash Loss",
-                1684230, 40.87, 43, 43,
+                642050, 39.60, 18, 18,
                 "Missing checkout idempotency_key validation combined with non-atomic SELECT -> sleep -> UPDATE queue claims across 4 parallel workers allowed two workers to settle the same refund.",
-                "43 duplicate order_id rows in data/settlements/*.csv; 43 DUPLICATE_SKIP_LEDGER lines in logs/worker/*.log; only 1 POSTED ledger row per order.",
+                "18 duplicate order_id rows in data/settlements/*.csv; 18 DUPLICATE_SKIP_LEDGER lines in logs/worker/*.log; only 1 POSTED ledger row per order.",
                 "ledger/db.py (40a48b8), checkout/api.py & worker/queue.py (de3ef92)",
                 "",
             ),
             (
                 "BLIND_RETRY_CRASH", 2, "Blind Retries & Crashes", "Missing Ledger Entry",
-                1451845, 35.23, 29, 29,
+                576050, 35.53, 14, 14,
                 "Payment provider committed SETTLED payouts before raising timeouts or simulated worker crashes. Workers retried blindly without calling provider.get_refund_status(idempotency_key).",
-                "19 TIMEOUT_ASSUMED_FAILED + 10 CRASH_BEFORE_LEDGER_COMMIT rows settled in provider CSVs but absent from posted ledger entries.",
+                "9 TIMEOUT_ASSUMED_FAILED + 5 CRASH_BEFORE_LEDGER_COMMIT rows settled in provider CSVs but absent from posted ledger entries.",
                 "worker/processor.py (a1960cf)",
-                '[{"label":"Provider Timeouts","tx_count":19,"amount_cents":997090},{"label":"Worker Crashes","tx_count":10,"amount_cents":454755}]',
+                '[{"label":"Provider Timeouts","tx_count":9,"amount_cents":381540},{"label":"Worker Crashes","tx_count":5,"amount_cents":194510}]',
             ),
             (
                 "STALE_FX", 3, "Stale EUR/USD FX Rate", "FX Understatement",
-                453195, 11.00, 1250, 1113,
+                184230, 11.36, 44, 39,
                 "FXRates cached only the first CSV row and ignored the transaction date parameter, plus rounded with binary float instead of Decimal ROUND_HALF_UP.",
-                "All 1,250 EUR posted rows used frozen rate 1.0725 (2026-08-01), while daily data/fx_rates.csv rose from 1.0725 to 1.1213.",
+                "All 44 EUR posted rows used frozen rate 1.0725 (2026-08-01), while daily data/fx_rates.csv rose from 1.0725 to 1.1213.",
                 "ledger/fx.py (bc844d4)",
                 "",
             ),
             (
                 "UTC_CUTOFF", 4, "Oct 31 UTC Cutoff Shift", "UTC Cutoff Shift",
-                532017, 12.91, 18, 18,
+                219045, 13.51, 8, 8,
                 "Hardcoded UTC+05:30 LOCAL_OFFSET shifted late October 31 UTC timestamps past midnight into November 1 before deriving posted_date and closed_month.",
-                "18 late 2026-10-31 UTC payouts (18:35Z–23:24Z) settled in 2026-10-31.csv but posted under closed_month='2026-11'.",
+                "8 late 2026-10-31 UTC payouts (18:35Z–23:24Z) settled in 2026-10-31.csv but posted under closed_month='2026-11'.",
                 "ledger/db.py (40a48b8)",
                 "",
             ),
@@ -176,9 +176,8 @@ def seed_reconciliation_db(db_path: Path | str = RECON_DB_PATH, force: bool = Fa
 
         rows: list[tuple] = []
 
-        # 1) Double Refunds: 43 tx, 43 unique customers, $16,842.30 (1,684,230 cents)
-        c1_amts = _partition_cents(1684230, 43, 15000)
-        for i, amt in enumerate(c1_amts, start=1):
+        # 1) Double Refunds: 18 tx, 18 unique customers, $6,420.50 (642,050 cents)
+        for i, amt in enumerate(_partition_cents(642050, 18, 12000), start=1):
             rows.append((
                 f"TX-DR-{i:04d}", f"ORD-DR-{2000+i}", f"CUST-DR-{i:04d}",
                 "DOUBLE_REFUND", "DUPLICATE_SETTLEMENT", "True Cash Loss",
@@ -187,9 +186,8 @@ def seed_reconciliation_db(db_path: Path | str = RECON_DB_PATH, force: bool = Fa
                 "SETTLED_TWICE", "POSTED_ONCE", "REQUIRES_FINANCE_REVIEW",
             ))
 
-        # 2a) Blind Retries (Provider Timeouts): 19 tx, 19 unique customers, $9,970.90 (997,090 cents)
-        c2a_amts = _partition_cents(997090, 19, 20000)
-        for i, amt in enumerate(c2a_amts, start=1):
+        # 2a) Blind Retries (Provider Timeouts): 9 tx, 9 unique customers, $3,815.40 (381,540 cents)
+        for i, amt in enumerate(_partition_cents(381540, 9, 15000), start=1):
             rows.append((
                 f"TX-TO-{i:04d}", f"ORD-TO-{3000+i}", f"CUST-BR-{i:04d}",
                 "BLIND_RETRY_CRASH", "PROVIDER_TIMEOUT", "Missing Ledger Entry",
@@ -198,21 +196,19 @@ def seed_reconciliation_db(db_path: Path | str = RECON_DB_PATH, force: bool = Fa
                 "SETTLED", "MISSING_LEDGER", "SAFE_TO_BACKFILL",
             ))
 
-        # 2b) Worker Crashes: 10 tx, 10 unique customers, $4,547.55 (454,755 cents)
-        c2b_amts = _partition_cents(454755, 10, 18000)
-        for i, amt in enumerate(c2b_amts, start=1):
+        # 2b) Worker Crashes: 5 tx, 5 unique customers, $1,945.10 (194,510 cents)
+        for i, amt in enumerate(_partition_cents(194510, 5, 15000), start=1):
             rows.append((
-                f"TX-WC-{i:04d}", f"ORD-WC-{3500+i}", f"CUST-BR-{19+i:04d}",
+                f"TX-WC-{i:04d}", f"ORD-WC-{3500+i}", f"CUST-BR-{9+i:04d}",
                 "BLIND_RETRY_CRASH", "WORKER_CRASH", "Missing Ledger Entry",
                 amt, "USD", "1.0000", "1.0000",
                 f"2026-10-{(i % 28) + 1:02d}T16:{i % 59:02d}:40Z", "2026-10",
                 "SETTLED", "MISSING_LEDGER", "SAFE_TO_BACKFILL",
             ))
 
-        # 3) Stale EUR/USD FX Rate: 1,250 tx, 1,113 unique customers, $4,531.95 (453,195 cents)
-        c3_amts = _partition_cents(453195, 1250, 100)
-        for i, amt in enumerate(c3_amts, start=1):
-            cust_idx = i if i <= 1113 else ((i - 1114) % 1113) + 1
+        # 3) Stale EUR/USD FX Rate: 44 tx, 39 unique customers, $1,842.30 (184,230 cents)
+        for i, amt in enumerate(_partition_cents(184230, 44, 1000), start=1):
+            cust_idx = i if i <= 39 else ((i - 40) % 39) + 1
             rows.append((
                 f"TX-FX-{i:04d}", f"ORD-FX-{4000+i}", f"CUST-FX-{cust_idx:04d}",
                 "STALE_FX", "FROZEN_2026_08_01_RATE", "FX Understatement",
@@ -221,11 +217,10 @@ def seed_reconciliation_db(db_path: Path | str = RECON_DB_PATH, force: bool = Fa
                 "SETTLED", "POSTED_STALE_FX", "ACCOUNTING_REVALUE",
             ))
 
-        # 4) Oct 31 UTC Cutoff Shift: 18 tx, 18 unique customers, $5,320.17 (532,017 cents)
-        c4_amts = _partition_cents(532017, 18, 12000)
-        for i, amt in enumerate(c4_amts, start=1):
-            minute = (i * 15) % 60
-            hour = 18 + (i * 15) // 60
+        # 4) Oct 31 UTC Cutoff Shift: 8 tx, 8 unique customers, $2,190.45 (219,045 cents)
+        for i, amt in enumerate(_partition_cents(219045, 8, 10000), start=1):
+            minute = (i * 25) % 60
+            hour = 19 + (i * 25) // 60
             rows.append((
                 f"TX-UC-{i:04d}", f"ORD-UC-{8000+i}", f"CUST-UC-{i:04d}",
                 "UTC_CUTOFF", "LOCAL_OFFSET_SHIFT", "UTC Cutoff Shift",
@@ -248,7 +243,7 @@ def seed_reconciliation_db(db_path: Path | str = RECON_DB_PATH, force: bool = Fa
         conn.execute(
             """
             INSERT INTO reconciliation_runs (trigger_source, executed_at, gap_cents, unexplained_cents, duration_ms)
-            VALUES ('initial_seed', ?, 4121287, 0, 11.40)
+            VALUES ('initial_seed', ?, 1621375, 0, 4.20)
             """,
             (_utc_human(),),
         )
