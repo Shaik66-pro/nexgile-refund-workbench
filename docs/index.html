@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nexgile Refund Test Workbench (Synthetic Sandbox)</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="disclaimer-bar">
+    <strong>SYNTHETIC TEST WORKBENCH:</strong> Original Nexgile assessment repository &amp; October close records ($41,212.87) were not supplied. All seeded transactions and FX rates shown here are <strong>synthetic test fixtures</strong> built to exercise the 4-component refund architecture.
+  </div>
+
+  <header class="topbar">
+    <div>
+      <h1>Nexgile Refund Test Workbench</h1>
+      <p class="subtitle">Checkout API → Refund Queue → 4 Parallel Workers → Provider Simulator → Ledger DB</p>
+    </div>
+    <div class="status-group">
+      <span id="runtime-badge" class="badge badge-warn">Detecting backend…</span>
+      <span id="mode-badge" class="badge badge-safe">Mode: Safe (Repaired)</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="pipeline-strip" aria-label="Architecture pipeline">
+      <div class="pipe-card"><span>1. Checkout API</span><strong id="stat-requests">0</strong><small>Requests</small></div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-card"><span>2. Refund Queue</span><strong id="stat-queue">0</strong><small>Queue Items</small></div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-card"><span>3. 4 Parallel Workers</span><strong id="stat-workers">4</strong><small>Active Threads/Sim</small></div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-card"><span>4. Provider Settlements</span><strong id="stat-settlements">0</strong><small>Payouts</small></div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-card"><span>5. Ledger DB</span><strong id="stat-ledger">0</strong><small>Entries</small></div>
+    </section>
+
+    <div class="grid-two">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Refund Request &amp; Fault Injector</h2>
+          <label class="toggle">
+            <input type="checkbox" id="safe-mode-toggle" checked />
+            <span>Safe Mode (Idempotency + Atomic Locks)</span>
+          </label>
+        </div>
+
+        <form id="refund-form" class="form-grid">
+          <label>Order ID
+            <input type="text" id="order_id" value="ORD-TEST-101" required />
+          </label>
+          <label>Customer ID
+            <input type="text" id="customer_id" value="CUST-501" required />
+          </label>
+          <label>Amount
+            <input type="number" step="0.01" min="0.01" id="amount" value="125.00" required />
+          </label>
+          <label>Currency
+            <select id="currency">
+              <option value="USD">USD (1.0000)</option>
+              <option value="EUR">EUR (1.0850)</option>
+              <option value="GBP">GBP (1.2720)</option>
+            </select>
+          </label>
+          <label>Idempotency Key
+            <input type="text" id="idempotency_key" value="idem-test-101" required />
+          </label>
+          <label>Provider / Worker Fault
+            <select id="fault_mode">
+              <option value="normal">normal (healthy)</option>
+              <option value="slow">slow (delayed response)</option>
+              <option value="transient_fail">transient_fail (503 on attempt 1)</option>
+              <option value="timeout_after_charge">timeout_after_charge (charges then times out)</option>
+              <option value="crash_after_charge">crash_after_charge (crashes before ledger)</option>
+              <option value="force_fail">force_fail (declined)</option>
+            </select>
+          </label>
+          <div class="form-actions full-span">
+            <button type="submit" class="btn btn-primary">Submit Refund</button>
+            <button type="button" id="btn-dup-retry" class="btn btn-secondary">Simulate Duplicate Client Click</button>
+            <button type="button" id="btn-batch" class="btn btn-secondary">Run 8-Refund 4-Worker Batch</button>
+          </div>
+        </form>
+
+        <div class="quick-actions">
+          <button type="button" id="btn-seed-baseline" class="btn btn-outline">Load Synthetic Discrepancy Baseline</button>
+          <button type="button" id="btn-reset-clean" class="btn btn-outline">Reset to Clean Empty State</button>
+          <button type="button" id="btn-download-report" class="btn btn-outline">Export Reconciliation JSON</button>
+        </div>
+
+        <div id="action-banner" class="banner hidden" role="status"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Reconciliation Summary</h2>
+          <span id="recon-pill" class="badge">—</span>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi">
+            <span>Provider Total (USD)</span>
+            <strong id="kpi-provider">$0.00</strong>
+          </div>
+          <div class="kpi">
+            <span>Ledger Total (USD)</span>
+            <strong id="kpi-ledger">$0.00</strong>
+          </div>
+          <div class="kpi">
+            <span>Discrepancy (Provider − Ledger)</span>
+            <strong id="kpi-diff">$0.00</strong>
+          </div>
+          <div class="kpi">
+            <span>Unexplained Remainder</span>
+            <strong id="kpi-unexplained">$0.00</strong>
+          </div>
+        </div>
+
+        <h3>Discrepancy Breakdown by Cause</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Cause</th>
+                <th>Amount (USD)</th>
+                <th>Tx</th>
+                <th>Customers</th>
+                <th>Evidence</th>
+              </tr>
+            </thead>
+            <tbody id="breakdown-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="requests">Refund Requests</button>
+        <button class="tab" data-tab="settlements">Provider Settlements</button>
+        <button class="tab" data-tab="ledger">Ledger Entries</button>
+        <button class="tab" data-tab="events">Worker Logs (4 Instances)</button>
+        <button class="tab" data-tab="lacking">What Is Lacking / Scope</button>
+      </div>
+      <div id="tab-content" class="table-wrap"></div>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
