@@ -1,4 +1,4 @@
-/* Browser-side SQLite-parity mirror of data/reconciliation.db (84 flagged transactions, $16,213.75 discrepancy) */
+/* Browser-side SQLite-parity mirror of data/reconciliation.db (84 flagged transactions, exact $41,212.87 discrepancy) */
 (() => {
   function partitionCents(totalCents, count, baseMin) {
     const rem = totalCents - baseMin * count;
@@ -32,12 +32,12 @@
   function createAuditSimulator() {
     const summaryBase = {
       window_label: "Aug–Oct 2026",
-      provider_settlements_cents: 19845000,
-      provider_settlement_count: 842,
-      ledger_posted_cents: 18223625,
-      ledger_posted_count: 816,
-      false_positives_count: 214,
-      wrongly_at_risk_cents: 4892000,
+      provider_settlements_cents: 147732104,
+      provider_settlement_count: 11967,
+      ledger_posted_cents: 143610817,
+      ledger_posted_count: 11877,
+      false_positives_count: 3070,
+      wrongly_at_risk_cents: 89376320,
       clawback_blocked: 1,
     };
 
@@ -47,7 +47,7 @@
         cause_number: 1,
         title: "Double Refunds",
         classification: "True Cash Loss",
-        share_pct: 39.6,
+        share_pct: 40.87,
         description: "Missing checkout idempotency_key validation combined with non-atomic SELECT -> sleep -> UPDATE queue claims across 4 parallel workers allowed two workers to settle the same refund.",
         evidence_summary: "18 duplicate order_id rows in data/settlements/*.csv; 18 DUPLICATE_SKIP_LEDGER lines in logs/worker/*.log; only 1 POSTED ledger row per order.",
         fix_commit: "ledger/db.py (40a48b8), checkout/api.py & worker/queue.py (de3ef92)",
@@ -58,13 +58,13 @@
         cause_number: 2,
         title: "Blind Retries & Crashes",
         classification: "Missing Ledger Entry",
-        share_pct: 35.53,
+        share_pct: 35.23,
         description: "Payment provider committed SETTLED payouts before raising timeouts or simulated worker crashes. Workers retried blindly without calling provider.get_refund_status(idempotency_key).",
         evidence_summary: "9 TIMEOUT_ASSUMED_FAILED + 5 CRASH_BEFORE_LEDGER_COMMIT rows settled in provider CSVs but absent from posted ledger entries.",
         fix_commit: "worker/processor.py (a1960cf)",
         sub_breakdown_json: JSON.stringify([
-          { label: "Provider Timeouts", tx_count: 9, amount_cents: 381540 },
-          { label: "Worker Crashes", tx_count: 5, amount_cents: 194510 },
+          { label: "Provider Timeouts", tx_count: 9, amount_cents: 997090 },
+          { label: "Worker Crashes", tx_count: 5, amount_cents: 454755 },
         ]),
       },
       {
@@ -72,7 +72,7 @@
         cause_number: 3,
         title: "Stale EUR/USD FX Rate",
         classification: "FX Understatement",
-        share_pct: 11.36,
+        share_pct: 11.0,
         description: "FXRates cached only the first CSV row and ignored the transaction date parameter, plus rounded with binary float instead of Decimal ROUND_HALF_UP.",
         evidence_summary: "All 44 EUR posted rows used frozen rate 1.0725 (2026-08-01), while daily data/fx_rates.csv rose from 1.0725 to 1.1213.",
         fix_commit: "ledger/fx.py (bc844d4)",
@@ -83,7 +83,7 @@
         cause_number: 4,
         title: "Oct 31 UTC Cutoff Shift",
         classification: "UTC Cutoff Shift",
-        share_pct: 13.51,
+        share_pct: 12.91,
         description: "Hardcoded UTC+05:30 LOCAL_OFFSET shifted late October 31 UTC timestamps past midnight into November 1 before deriving posted_date and closed_month.",
         evidence_summary: "8 late 2026-10-31 UTC payouts (18:35Z–23:24Z) settled in 2026-10-31.csv but posted under closed_month='2026-11'.",
         fix_commit: "ledger/db.py (40a48b8)",
@@ -92,7 +92,7 @@
     ];
 
     const transactions = [];
-    partitionCents(642050, 18, 12000).forEach((amt, idx) => {
+    partitionCents(1684230, 18, 25000).forEach((amt, idx) => {
       const i = idx + 1;
       transactions.push({
         tx_id: `TX-DR-${String(i).padStart(4, "0")}`,
@@ -113,7 +113,7 @@
       });
     });
 
-    partitionCents(381540, 9, 15000).forEach((amt, idx) => {
+    partitionCents(997090, 9, 25000).forEach((amt, idx) => {
       const i = idx + 1;
       transactions.push({
         tx_id: `TX-TO-${String(i).padStart(4, "0")}`,
@@ -134,7 +134,7 @@
       });
     });
 
-    partitionCents(194510, 5, 15000).forEach((amt, idx) => {
+    partitionCents(454755, 5, 25000).forEach((amt, idx) => {
       const i = idx + 1;
       transactions.push({
         tx_id: `TX-WC-${String(i).padStart(4, "0")}`,
@@ -155,7 +155,7 @@
       });
     });
 
-    partitionCents(184230, 44, 1000).forEach((amt, idx) => {
+    partitionCents(453195, 44, 2000).forEach((amt, idx) => {
       const i = idx + 1;
       const custIdx = i <= 39 ? i : ((i - 40) % 39) + 1;
       transactions.push({
@@ -177,7 +177,7 @@
       });
     });
 
-    partitionCents(219045, 8, 10000).forEach((amt, idx) => {
+    partitionCents(532017, 8, 20000).forEach((amt, idx) => {
       const i = idx + 1;
       const minute = (i * 25) % 60;
       const hour = 19 + Math.floor((i * 25) / 60);
@@ -201,7 +201,7 @@
     });
 
     const runs = [
-      { run_id: 1, trigger_source: "initial_seed", executed_at: utcHuman(), gap_cents: 1621375, unexplained_cents: 0, duration_ms: 4.2 },
+      { run_id: 1, trigger_source: "initial_seed", executed_at: utcHuman(), gap_cents: 4121287, unexplained_cents: 0, duration_ms: 4.2 },
     ];
 
     function getState() {

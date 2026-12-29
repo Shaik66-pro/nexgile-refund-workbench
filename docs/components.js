@@ -91,8 +91,8 @@
 
   function VerticalGroupedBarChart({ causes, onInspectCause }) {
     const [mode, setMode] = useState("causes"); // causes | subbreakdown
-    const maxCents = 800000; // $8K top scale
-    const yTicks = ["$8K", "$6K", "$4K", "$2K", "$0K"];
+    const maxCents = 1800000; // $18K top scale
+    const yTicks = ["$18K", "$13.5K", "$9K", "$4.5K", "$0K"];
 
     const totalGap = Math.max(1, causes.reduce((acc, c) => acc + c.amount_cents, 0));
     const subGroups = [];
