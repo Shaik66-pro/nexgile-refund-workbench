@@ -184,32 +184,32 @@
 
     return h(
       "div",
-      { className: "neo-card vault-card" },
+      { className: "neo-card" },
       h(
         "div",
-        { className: "card-head", style: { marginBottom: "4px" } },
-        h("div", null, h("h2", null, "Gap Impact Split"), h("div", { className: "asset-sub" }, "True cash loss vs. accounting adjustments")),
-        h("button", { className: "circle-action-btn", onClick: onRunReconcile, title: "Re-run Reconciliation" }, "↻")
-      ),
-      h(
-        "div",
-        null,
-        h("div", { className: "split-bar-track" },
-          h("div", { className: "split-bar-cash", style: { width: `${cashPct}%` } }),
-          h("div", { className: "split-bar-acct", style: { width: `${acctPct}%` } })
-        ),
-        h("div", { className: "split-stat-list" },
-          h("div", { className: "split-stat-item" },
-            h("div", null, h("div", { style: { fontWeight: 600, color: "#F25C69" } }, "True Cash Paid Twice"), h("div", { className: "asset-sub" }, `${fmtInt(dupCustomers)} unique customers · ${cashPct}%`)),
-            h("span", { className: "mono", style: { fontWeight: 700, color: "#F25C69" } }, fmtUsd(summary.true_cash_loss_cents))
-          ),
-          h("div", { className: "split-stat-item" },
-            h("div", null, h("div", { style: { fontWeight: 600, color: "#4BE3AC" } }, "Missing Ledger + FX + Cutoff"), h("div", { className: "asset-sub" }, `Accounting & timing · ${acctPct}%`)),
-            h("span", { className: "mono", style: { fontWeight: 700, color: "#4BE3AC" } }, fmtUsd(summary.accounting_timing_cents))
-          )
+        { className: "card-head", style: { marginBottom: "8px" } },
+        h("div", null, h("h2", null, "Gap Impact Split"), h("div", { className: "asset-sub" }, `Only ${fmtUsd(summary.true_cash_loss_cents)} left twice; ${fmtUsd(summary.accounting_timing_cents)} is missing ledger, stale FX, and UTC cutoff shift.`)),
+        h(
+          "div",
+          { className: "inline-row" },
+          h("button", { className: "btn-pill lime", onClick: onRunReconcile }, "Run Reconciliation"),
+          h("button", { className: "btn-pill", onClick: onOpenPlan }, "Remediation Plan")
         )
       ),
-      h("button", { className: "btn-pill lime", style: { width: "100%", marginTop: "8px" }, onClick: onOpenPlan }, "View Remediation Plan")
+      h("div", { className: "split-bar-track" },
+        h("div", { className: "split-bar-cash", style: { width: `${cashPct}%` } }),
+        h("div", { className: "split-bar-acct", style: { width: `${acctPct}%` } })
+      ),
+      h("div", { className: "split-banner-metrics" },
+        h("div", { className: "split-stat-item" },
+          h("div", null, h("div", { style: { fontWeight: 600, color: "#F25C69" } }, "True Cash Paid Twice"), h("div", { className: "asset-sub" }, `${fmtInt(dupCustomers)} unique customers · ${cashPct}%`)),
+          h("span", { className: "mono", style: { fontWeight: 700, color: "#F25C69" } }, fmtUsd(summary.true_cash_loss_cents))
+        ),
+        h("div", { className: "split-stat-item" },
+          h("div", null, h("div", { style: { fontWeight: 600, color: "#4BE3AC" } }, "Missing Ledger + FX + Cutoff"), h("div", { className: "asset-sub" }, `Accounting & timing · ${acctPct}%`)),
+          h("span", { className: "mono", style: { fontWeight: 700, color: "#4BE3AC" } }, fmtUsd(summary.accounting_timing_cents))
+        )
+      )
     );
   }
 

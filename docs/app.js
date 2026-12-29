@@ -245,21 +245,21 @@
               h(ExecutiveKpiCard, {
                 title: "Provider Settlements",
                 amountCents: summary.provider_settlements_cents,
-                subText: `${fmtInt(summary.provider_settlement_count)} settled payouts (${summary.window_label})`,
+                subText: `${fmtInt(summary.provider_settlement_count)} settled (${summary.window_label})`,
                 iconKind: "bank",
                 tone: "neutral",
               }),
               h(ExecutiveKpiCard, {
                 title: `Ledger ${summary.window_label}`,
                 amountCents: summary.ledger_posted_cents,
-                subText: `${fmtInt(summary.ledger_posted_count)} posted entries in close window`,
+                subText: `${fmtInt(summary.ledger_posted_count)} posted in close window`,
                 iconKind: "ledger",
                 tone: "neutral",
               }),
               h(ExecutiveKpiCard, {
                 title: "Total Discrepancy",
                 amountCents: summary.total_gap_cents,
-                subText: `${fmtInt(summary.total_flagged_tx)} flagged transactions across ${causes.length} causes`,
+                subText: `${fmtInt(summary.total_flagged_tx)} flagged across ${causes.length} causes`,
                 iconKind: "alert",
                 tone: "amber",
               }),
@@ -272,6 +272,13 @@
               })
             ),
 
+            h(CashVsAccountingCard, {
+              summary,
+              causes,
+              onRunReconcile: handleRunLiveReconciliation,
+              onOpenPlan: () => setActiveView("remediation"),
+            }),
+
             h(
               "div",
               { className: "asymmetric-grid" },
@@ -279,59 +286,6 @@
                 causes,
                 onInspectCause: inspectCauseTransactions,
               }),
-              h(CashVsAccountingCard, {
-                summary,
-                causes,
-                onRunReconcile: handleRunLiveReconciliation,
-                onOpenPlan: () => setActiveView("remediation"),
-              })
-            ),
-
-            h(
-              "div",
-              { className: "asymmetric-grid" },
-              h(
-                "div",
-                { className: "neo-card" },
-                h(
-                  "div",
-                  { className: "card-head" },
-                  h("h2", null, "Root Cause Attribution"),
-                  h("button", { className: "icon-dots-btn", onClick: () => setActiveView("causes") }, "All 4 Causes")
-                ),
-                h(
-                  "div",
-                  { className: "table-wrap" },
-                  h(
-                    "table",
-                    { className: "neo-table" },
-                    h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Share"), h("th", null, "Amount (USD)"), h("th", null, "Customers"), h("th", null, "Classification"), h("th", null, "Tx"), h("th", null, ""))),
-                    h(
-                      "tbody",
-                      null,
-                      causes.map(c => {
-                        const meta = CAUSE_ICONS[c.cause_key] || { bg: "rgba(255,255,255,0.1)", fg: "#D7F5A8", glyph: "•", tag: c.classification };
-                        return h(
-                          "tr",
-                          { key: c.cause_key },
-                          h("td", null,
-                            h("div", { className: "asset-cell" },
-                              h("div", { className: "asset-icon", style: { background: meta.bg, color: meta.fg } }, meta.glyph),
-                              h("div", null, h("div", { className: "asset-name" }, c.title), h("div", { className: "asset-sub mono" }, c.classification))
-                            )
-                          ),
-                          h("td", { className: "mono", style: { color: "#4BE3AC" } }, `${c.share_pct}%`),
-                          h("td", { className: "mono" }, fmtUsd(c.amount_cents)),
-                          h("td", { className: "mono" }, fmtInt(c.unique_customers)),
-                          h("td", null, h("span", { className: "status-bar-tag", style: { color: meta.fg } }, meta.tag)),
-                          h("td", { className: "mono" }, fmtInt(c.tx_count)),
-                          h("td", null, h("button", { className: "icon-dots-btn", onClick: () => inspectCauseTransactions(c.cause_key), title: "Inspect flagged transactions" }, "•••"))
-                        );
-                      })
-                    )
-                  )
-                )
-              ),
 
               h(
                 "div",
@@ -353,10 +307,53 @@
                         "div",
                         { className: "activity-left" },
                         h("div", { className: "activity-icon mono" }, `#${r.run_id}`),
-                        h("div", null, h("div", { className: "activity-title" }, "Reconciliation Verified"), h("div", { className: "activity-sub mono" }, r.executed_at))
+                        h("div", { style: { minWidth: 0 } }, h("div", { className: "activity-title" }, "Reconciliation Verified"), h("div", { className: "activity-sub mono" }, r.executed_at))
                       ),
                       h("div", { className: "activity-val mono" }, fmtUsd(r.gap_cents), h("div", { className: "asset-sub", style: { color: "#4BE3AC" } }, `${fmtUsd(r.unexplained_cents)} diff`))
                     )
+                  )
+                )
+              )
+            ),
+
+            h(
+              "div",
+              { className: "neo-card" },
+              h(
+                "div",
+                { className: "card-head" },
+                h("h2", null, "Root Cause Attribution"),
+                h("button", { className: "icon-dots-btn", onClick: () => setActiveView("causes") }, "View All 4 Causes")
+              ),
+              h(
+                "div",
+                { className: "table-wrap" },
+                h(
+                  "table",
+                  { className: "neo-table" },
+                  h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Share"), h("th", null, "Amount (USD)"), h("th", null, "Customers"), h("th", null, "Classification"), h("th", null, "Tx"), h("th", null, ""))),
+                  h(
+                    "tbody",
+                    null,
+                    causes.map(c => {
+                      const meta = CAUSE_ICONS[c.cause_key] || { bg: "rgba(255,255,255,0.1)", fg: "#D7F5A8", glyph: "•", tag: c.classification };
+                      return h(
+                        "tr",
+                        { key: c.cause_key },
+                        h("td", null,
+                          h("div", { className: "asset-cell" },
+                            h("div", { className: "asset-icon", style: { background: meta.bg, color: meta.fg } }, meta.glyph),
+                            h("div", null, h("div", { className: "asset-name" }, c.title), h("div", { className: "asset-sub mono" }, c.classification))
+                          )
+                        ),
+                        h("td", { className: "mono", style: { color: "#4BE3AC" } }, `${c.share_pct}%`),
+                        h("td", { className: "mono" }, fmtUsd(c.amount_cents)),
+                        h("td", { className: "mono" }, fmtInt(c.unique_customers)),
+                        h("td", null, h("span", { className: "status-bar-tag", style: { color: meta.fg } }, meta.tag)),
+                        h("td", { className: "mono" }, fmtInt(c.tx_count)),
+                        h("td", null, h("button", { className: "icon-dots-btn", onClick: () => inspectCauseTransactions(c.cause_key), title: "Inspect flagged transactions" }, "Inspect"))
+                      );
+                    })
                   )
                 )
               )
