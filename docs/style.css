@@ -50,6 +50,8 @@ html, body {
   display: grid;
   grid-template-columns: 252px minmax(0, 1fr);
   min-height: 100vh;
+  width: 100%;
+  max-width: 100%;
 }
 
 /* Fixed Left Sidebar (#101010) */
@@ -304,6 +306,8 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
+  width: 100%;
   animation: fadeSlide 220ms ease-out;
 }
 @keyframes fadeSlide {
@@ -329,6 +333,8 @@ html, body {
   border-radius: 16px;
   padding: 20px;
   box-shadow: var(--shadow-glass);
+  min-width: 0;
+  max-width: 100%;
   transition: border-color 180ms ease, transform 180ms ease;
 }
 .glass-card:hover { border-color: var(--border-hover); }
@@ -361,6 +367,8 @@ html, body {
   flex-direction: column;
   justify-content: flex-start;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   transition: transform 180ms ease, border-color 180ms ease;
 }
 .kpi-card:hover { transform: translateY(-2px); border-color: var(--border-hover); }
@@ -530,7 +538,7 @@ html, body {
 }
 
 /* Tables */
-.table-wrap { overflow-x: auto; }
+.table-wrap { width: 100%; max-width: 100%; overflow-x: auto; }
 .glass-table { width: 100%; border-collapse: collapse; font-size: 0.81rem; }
 .glass-table th {
   text-align: left;
@@ -650,10 +658,10 @@ html, body {
 /* Responsive */
 @media (max-width: 1120px) {
   .kpi-four-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .analytics-grid { grid-template-columns: 1fr; }
+  .analytics-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
-  .obsidian-shell { grid-template-columns: 1fr; }
+  .obsidian-shell { grid-template-columns: minmax(0, 1fr); }
   .obsidian-sidebar {
     position: fixed;
     left: 0;
@@ -670,13 +678,15 @@ html, body {
     background: rgba(0, 0, 0, 0.55);
     z-index: 45;
   }
-  .mobile-nav-toggle { display: grid; }
+  .mobile-nav-toggle { display: grid; flex-shrink: 0; }
   .top-status-pill { display: none; }
-  .top-search-wrap { min-width: 0; flex: 1; }
+  .top-search-wrap { min-width: 0; flex: 1; width: auto; }
   .content-wrap { padding: 18px 14px; }
-  .top-navbar { padding: 0 14px; }
+  .top-navbar { padding: 0 14px; gap: 10px; }
 }
 @media (max-width: 560px) {
-  .kpi-four-grid { grid-template-columns: 1fr; }
+  .kpi-four-grid { grid-template-columns: minmax(0, 1fr); }
+  .two-col { grid-template-columns: minmax(0, 1fr); }
+  .user-chip { padding: 4px; }
   .user-chip-name { display: none; }
 }

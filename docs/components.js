@@ -106,7 +106,7 @@
     const W = 560;
     const H = 210;
     const padL = 48;
-    const padR = 20;
+    const padR = 48;
     const padT = 18;
     const padB = 30;
     const plotW = W - padL - padR;
