@@ -208,6 +208,7 @@ class RefundSystemTests(unittest.TestCase):
             with urlopen(req) as resp:
                 body = json.loads(resp.read())
                 self.assertEqual(resp.status, 201)
+                self.assertEqual(body["refund"]["status"], "SUCCEEDED")
                 self.assertTrue(body["state"]["reconciliation"]["reconciled_clean"])
                 refund_id = body["refund"]["id"]
 
@@ -320,6 +321,42 @@ class RefundSystemTests(unittest.TestCase):
 
         preview = build_clawback_preview()
         self.assertTrue(preview["dry_run_only"])
+
+        legacy_result = run_load_scenario(total_refunds=8, safe_mode=False)
+        self.assertFalse(legacy_result["reconciliation"]["reconciled_clean"])
+        self.assertGreater(float(legacy_result["reconciliation"]["discrepancy_usd"]), 0.0)
+
+    def test_post_update_fallback_and_reset_endpoint(self) -> None:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(self.db_path))
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            reset_req = Request(
+                f"http://127.0.0.1:{port}/api/reset",
+                data=json.dumps({"include_buggy_baseline": True}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(reset_req) as resp:
+                self.assertEqual(resp.status, 200)
+                st = json.loads(resp.read())["state"]
+                self.assertEqual(st["reconciliation"]["discrepancy_usd"], "428.08")
+
+            upd_req = Request(
+                f"http://127.0.0.1:{port}/api/refunds/REF-SYN-001/update",
+                data=json.dumps({"customer_id": "CUST-101-V2", "communication_status": "NOTIFIED"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(upd_req) as resp:
+                self.assertEqual(resp.status, 200)
+                updated = json.loads(resp.read())
+                self.assertEqual(updated["refund"]["customer_id"], "CUST-101-V2")
+                self.assertEqual(updated["refund"]["communication_status"], "NOTIFIED")
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":
