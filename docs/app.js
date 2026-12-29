@@ -1,6 +1,6 @@
 /* NEXGILE Refund Reconciliation Audit Workspace — Clean Executive UI */
 (() => {
-  const { createElement: h, useCallback, useEffect, useState } = React;
+  const { createElement: h, useCallback, useEffect, useRef, useState } = React;
   const {
     fmtUsd,
     fmtInt,
@@ -43,6 +43,7 @@
     const [pageOffset, setPageOffset] = useState(0);
     const [txPage, setTxPage] = useState({ total: 0, limit: 50, offset: 0, transactions: [] });
     const [selectedTx, setSelectedTx] = useState(null);
+    const skipFirstFilterFetch = useRef(true);
 
     const loadTransactions = useCallback(async (cause, q, offset, isOnline) => {
       if (isOnline) {
@@ -73,33 +74,45 @@
     useEffect(() => {
       let active = true;
       async function boot() {
-        try {
-          const resp = await fetch("/health", { cache: "no-store" });
-          if (resp.ok) {
-            const stResp = await fetch("/api/audit/state", { cache: "no-store" });
-            if (stResp.ok) {
-              const data = await stResp.json();
+        const isStaticPages = window.location.hostname.endsWith("github.io") || window.location.protocol === "file:";
+        if (!isStaticPages) {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 800);
+          try {
+            const [stResp, txResp] = await Promise.all([
+              fetch("/api/audit/state", { cache: "no-store", signal: ctrl.signal }),
+              fetch("/api/audit/transactions?cause=ALL&q=&limit=50&offset=0", { cache: "no-store", signal: ctrl.signal }),
+            ]);
+            clearTimeout(timer);
+            if (stResp.ok && txResp.ok) {
+              const [stData, txData] = await Promise.all([stResp.json(), txResp.json()]);
               if (active) {
                 setBackendOnline(true);
-                setAuditState(data);
-                loadTransactions("ALL", "", 0, true);
+                setAuditState(stData);
+                setTxPage(txData);
               }
               return;
             }
+          } catch (_) {
+            clearTimeout(timer);
           }
-        } catch (_) {}
+        }
         if (active) {
           setBackendOnline(false);
           setAuditState(sim.getState());
-          loadTransactions("ALL", "", 0, false);
+          setTxPage(sim.queryTransactions({ cause_key: "ALL", search: "", limit: 50, offset: 0 }));
         }
       }
       boot();
       return () => { active = false; };
-    }, [sim, loadTransactions]);
+    }, [sim]);
 
     useEffect(() => {
       if (!auditState) return;
+      if (skipFirstFilterFetch.current) {
+        skipFirstFilterFetch.current = false;
+        return;
+      }
       loadTransactions(causeFilter, searchText, pageOffset, backendOnline);
     }, [causeFilter, searchText, pageOffset, backendOnline, loadTransactions]);
 

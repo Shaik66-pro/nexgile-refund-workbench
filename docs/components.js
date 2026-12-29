@@ -24,7 +24,7 @@
       let raf = 0;
       const t0 = performance.now();
       function tick(now) {
-        const p = Math.min(1, (now - t0) / 360);
+        const p = Math.min(1, (now - t0) / 140);
         const eased = 1 - Math.pow(1 - p, 3);
         setDisplay(Math.round(start + delta * eased));
         if (p < 1) raf = requestAnimationFrame(tick);

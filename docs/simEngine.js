@@ -204,6 +204,41 @@
       { run_id: 1, trigger_source: "initial_seed", executed_at: utcHuman(), gap_cents: 4121287, unexplained_cents: 0, duration_ms: 4.2 },
     ];
 
+    function enrichTx(row) {
+      const d = Number(row.discrepancy_cents);
+      const c = row.cause_key;
+      let orig = d;
+      let expected = d;
+      let actual = 0;
+      let correction = "";
+      let evidence = "";
+      if (c === "DOUBLE_REFUND") {
+        actual = d * 2;
+        correction = "Finance outreach & duplicate settlement verification (do not run blind clawback)";
+        evidence = `Order ${row.order_id} settled twice (${row.provider_status}) vs ${row.ledger_status}`;
+      } else if (c === "BLIND_RETRY_CRASH") {
+        correction = "Verify provider status by idempotency_key and backfill missing ledger entry";
+        evidence = `${row.sub_cause}: ${row.provider_status} in settlement CSV, ${row.ledger_status} in ledger`;
+      } else if (c === "STALE_FX") {
+        expected = Math.round(d * 34);
+        actual = Math.max(0, expected - d);
+        orig = expected;
+        correction = `Revalue EUR entry from frozen ${row.fx_applied} to daily rate ${row.fx_expected} (ROUND_HALF_UP)`;
+        evidence = `Posted at frozen 2026-08-01 rate ${row.fx_applied} instead of ${row.fx_expected} (${row.currency})`;
+      } else {
+        correction = `Reclassify ${row.settled_at} from closed_month='${row.closed_month}' to '2026-10'`;
+        evidence = `Settled ${row.settled_at} (${row.provider_status}) shifted to ${row.closed_month} by UTC+05:30 offset`;
+      }
+      return {
+        ...row,
+        original_payment_cents: orig,
+        expected_amount_cents: expected,
+        actual_amount_cents: actual,
+        recommended_correction: correction,
+        evidence_detail: evidence,
+      };
+    }
+
     function getState() {
       const root_causes = causesMeta.map(meta => {
         const subset = transactions.filter(t => t.cause_key === meta.cause_key);
@@ -215,6 +250,19 @@
           unique_customers: custs.size,
         };
       });
+      const dayMap = {};
+      const remMap = {};
+      const cause_samples = {};
+      for (const tx of transactions) {
+        const day = tx.settled_at.slice(0, 10);
+        (dayMap[day] ||= { day, tx_count: 0, discrepancy_cents: 0 });
+        dayMap[day].tx_count += 1;
+        dayMap[day].discrepancy_cents += tx.discrepancy_cents;
+        (remMap[tx.remediation_status] ||= { remediation_status: tx.remediation_status, tx_count: 0, amount_cents: 0 });
+        remMap[tx.remediation_status].tx_count += 1;
+        remMap[tx.remediation_status].amount_cents += tx.discrepancy_cents;
+        if (!cause_samples[tx.cause_key]) cause_samples[tx.cause_key] = enrichTx(tx);
+      }
       const total_gap_cents = summaryBase.provider_settlements_cents - summaryBase.ledger_posted_cents;
       const explained_cents = root_causes.reduce((a, b) => a + b.amount_cents, 0);
       const true_cash_loss_cents = root_causes.filter(c => c.classification === "True Cash Loss").reduce((a, b) => a + b.amount_cents, 0);
@@ -232,6 +280,9 @@
         },
         root_causes,
         runs: [...runs],
+        daily_trends: Object.values(dayMap).sort((a, b) => a.day.localeCompare(b.day)),
+        remediation_buckets: Object.values(remMap).sort((a, b) => b.tx_count - a.tx_count),
+        cause_samples,
       };
     }
 
@@ -250,10 +301,11 @@
       return getState();
     }
 
-    function queryTransactions({ cause_key = "ALL", search = "", limit = 50, offset = 0 }) {
+    function queryTransactions({ cause_key = "ALL", remediation_status = "ALL", search = "", sort_by = "cause_key", sort_dir = "ASC", limit = 50, offset = 0 }) {
       const q = search.trim().toLowerCase();
       const filtered = transactions.filter(t => {
         if (cause_key !== "ALL" && t.cause_key !== cause_key) return false;
+        if (remediation_status !== "ALL" && t.remediation_status !== remediation_status) return false;
         if (!q) return true;
         return (
           t.tx_id.toLowerCase().includes(q) ||
@@ -262,11 +314,26 @@
           t.sub_cause.toLowerCase().includes(q)
         );
       });
+      const dir = String(sort_dir).toUpperCase() === "DESC" ? -1 : 1;
+      filtered.sort((a, b) => {
+        const av = a[sort_by];
+        const bv = b[sort_by];
+        if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir || a.tx_id.localeCompare(b.tx_id);
+        return String(av || "").localeCompare(String(bv || "")) * dir || a.tx_id.localeCompare(b.tx_id);
+      });
       return {
         total: filtered.length,
         limit,
         offset,
-        transactions: filtered.slice(offset, offset + limit),
+        transactions: filtered.slice(offset, offset + limit).map(enrichTx),
+      };
+    }
+
+    function getLogs() {
+      return {
+        runs: [...runs],
+        worker_events: [],
+        worker_log_lines: ["Browser simulation mirror active — connect local Python backend for SQLite worker_events and logs/worker/workers.log"],
       };
     }
 
@@ -281,10 +348,10 @@
       if (patch.remediation_status !== undefined) {
         tx.remediation_status = String(patch.remediation_status).trim();
       }
-      return { updated: true, transaction: { ...tx }, audit_state: getState() };
+      return { updated: true, transaction: enrichTx({ ...tx }), audit_state: getState() };
     }
 
-    return { getState, runReconciliation, queryTransactions, updateTransaction };
+    return { getState, runReconciliation, queryTransactions, updateTransaction, getLogs };
   }
 
   window.NexgileAuditSim = { createAuditSimulator };
