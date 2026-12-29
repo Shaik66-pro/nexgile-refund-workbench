@@ -1,28 +1,29 @@
-/* NEXGILE Refund Reconciliation Audit Workspace — React 18 App */
+/* NEXGILE Refund Reconciliation Audit Workspace — Matched Reference UI Shell */
 (() => {
   const { createElement: h, useCallback, useEffect, useState } = React;
   const {
     fmtUsd,
     fmtInt,
-    CAUSE_COLORS,
-    TiltCard,
-    MagneticButton,
-    AnimatedCounter,
-    DiscrepancyBarGraph,
-    ShareBarGraph,
+    DonutKpiCard,
+    VerticalGroupedBarChart,
+    SafetyVaultCard,
     TransactionEditDrawer,
   } = window.NexgileComponents;
+
+  const CAUSE_ICONS = {
+    DOUBLE_REFUND: { bg: "rgba(242,92,105,0.18)", fg: "#F25C69", glyph: "2×", tag: "Cash Loss" },
+    BLIND_RETRY_CRASH: { bg: "rgba(240,173,72,0.18)", fg: "#F0AD48", glyph: "↺", tag: "Missing" },
+    STALE_FX: { bg: "rgba(92,205,242,0.18)", fg: "#5CCDF2", glyph: "€", tag: "Fixed FX" },
+    UTC_CUTOFF: { bg: "rgba(215,245,168,0.18)", fg: "#D7F5A8", glyph: "⏱", tag: "Shifted" },
+  };
 
   function AuditApp() {
     const [sim] = useState(() => window.NexgileAuditSim.createAuditSimulator());
     const [backendOnline, setBackendOnline] = useState(false);
     const [auditState, setAuditState] = useState(null);
     const [activeView, setActiveView] = useState("overview");
-    const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-    const [mobileNavOpen, setMobileNavOpen] = useState(false);
     const [banner, setBanner] = useState(null);
 
-    // Transactions browser state
     const [causeFilter, setCauseFilter] = useState("ALL");
     const [searchText, setSearchText] = useState("");
     const [pageOffset, setPageOffset] = useState(0);
@@ -38,8 +39,7 @@
           offset: String(offset || 0),
         });
         const resp = await fetch(`/api/audit/transactions?${params.toString()}`, { cache: "no-store" });
-        const data = await resp.json();
-        setTxPage(data);
+        setTxPage(await resp.json());
         return;
       }
       setTxPage(sim.queryTransactions({ cause_key: cause, search: q, limit: 50, offset }));
@@ -48,8 +48,7 @@
     const refreshAudit = useCallback(async () => {
       if (backendOnline) {
         const resp = await fetch("/api/audit/state", { cache: "no-store" });
-        const data = await resp.json();
-        setAuditState(data);
+        setAuditState(await resp.json());
         await loadTransactions(causeFilter, searchText, pageOffset, true);
       } else {
         setAuditState(sim.getState());
@@ -74,9 +73,7 @@
               return;
             }
           }
-        } catch (_) {
-          // Static GitHub Pages fallback
-        }
+        } catch (_) {}
         if (active) {
           setBackendOnline(false);
           setAuditState(sim.getState());
@@ -138,369 +135,313 @@
     }
 
     if (!auditState) {
-      return h("div", { className: "boot-skeleton" }, h("div", { className: "boot-brand" }, "NEXGILE AUDIT WORKSPACE"), h("div", { className: "boot-sub" }, "Querying reconciliation.db…"));
+      return h("div", { className: "boot-skeleton" }, h("div", { className: "boot-brand" }, "NEXGILE AUDIT WORKSPACE"), h("div", { className: "boot-sub" }, "Loading Refund Reconciliation Telemetry…"));
     }
 
     const { summary, root_causes: causes, runs } = auditState;
     const latestRun = runs[0] || { run_id: 1, duration_ms: 0 };
-    const trueCashPct = ((summary.true_cash_loss_cents / summary.total_gap_cents) * 100).toFixed(1);
-    const acctPct = ((summary.accounting_timing_cents / summary.total_gap_cents) * 100).toFixed(1);
+    const matchedPct = Math.round((summary.ledger_posted_cents / summary.provider_settlements_cents) * 100);
+    const cashLossPct = Math.round((summary.true_cash_loss_cents / summary.total_gap_cents) * 100);
 
     const NAV = [
-      { id: "overview", icon: "◈", label: "Overview", badge: null },
-      { id: "causes", icon: "▤", label: "Root Causes", badge: String(causes.length) },
-      { id: "transactions", icon: "⚖", label: "Transactions", badge: fmtInt(summary.total_flagged_tx) },
-      { id: "remediation", icon: "⚑", label: "Remediation & Safety", badge: "BLOCKED" },
+      { id: "overview", title: "Overview", icon: "⊞" },
+      { id: "causes", title: "Root Causes (4)", icon: "⊟" },
+      { id: "transactions", title: "Transactions (1,340)", icon: "▥" },
+      { id: "remediation", title: "Remediation & Safety (BLOCKED)", icon: "⚙" },
     ];
 
     return h(
       "div",
-      null,
+      { className: "stage-canvas" },
       h(
         "div",
-        { className: `apex-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}` },
+        { className: "glass-frame" },
         h(
           "aside",
-          { className: `apex-sidebar ${mobileNavOpen ? "mobile-open" : ""}`, "aria-label": "Audit Workspace navigation" },
-          h(
-            "div",
-            { className: "brand-block" },
-            h(
-              "div",
-              { className: "brand-mark" },
-              h("div", { className: "brand-crest" }, "NX"),
-              !sidebarCollapsed && h("div", null, h("div", { className: "brand-title" }, "Nexgile"), h("div", { className: "brand-tag" }, "Refund Reconciliation · Audit Workspace"))
-            ),
-            h("button", { className: "collapse-btn", onClick: () => setSidebarCollapsed(v => !v), title: "Toggle sidebar" }, sidebarCollapsed ? "»" : "«")
-          ),
+          { className: "icon-rail", "aria-label": "Workspace navigation" },
+          h("div", { className: "rail-logo", title: "Nexgile Refund Reconciliation Audit Workspace" }, h("div", { className: "rail-logo-inner" }, "NX")),
           h(
             "nav",
-            { className: "nav-list" },
+            { className: "rail-nav" },
             NAV.map(item =>
               h(
                 "button",
                 {
                   key: item.id,
-                  className: `nav-item ${activeView === item.id ? "active" : ""}`,
-                  onClick: () => { setActiveView(item.id); setMobileNavOpen(false); },
+                  className: `rail-btn ${activeView === item.id ? "active" : ""}`,
+                  title: item.title,
+                  "aria-label": item.title,
+                  onClick: () => setActiveView(item.id),
                 },
-                h("span", { className: "nav-icon" }, item.icon),
-                !sidebarCollapsed && h("span", { className: "nav-label", style: { flex: 1 } }, item.label),
-                !sidebarCollapsed && item.badge && h("span", { className: `nav-pill ${item.badge === "BLOCKED" ? "coral" : ""}` }, item.badge)
+                h("span", { style: { fontSize: "1.15rem" } }, item.icon)
               )
             )
           ),
-          !sidebarCollapsed && h(
+          h(
             "div",
-            { className: "sidebar-footer mono" },
-            h("div", { className: "pill pill-mint", style: { justifyContent: "center" } }, h("span", { className: "dot" }), backendOnline ? "SQLite Live" : "SQLite Mirror (Pages)"),
-            h("div", null, `DB: ${auditState.db_name}`),
-            h("div", null, `Python: ${auditState.python_version}`),
-            h("div", null, `Run #${latestRun.run_id} · ${latestRun.duration_ms} ms`),
-            h("div", { style: { color: "#FA6175" } }, "clawback.py blocked (read-only)")
+            { className: "rail-bottom" },
+            h("div", { className: "rail-avatar", title: `DB: ${auditState.db_name} · Python ${auditState.python_version}` }, "DB"),
+            h("button", { className: "rail-btn", title: "Refresh Live SQLite", "aria-label": "Refresh Live", onClick: refreshAudit }, "↻")
           )
         ),
 
         h(
-          "div",
-          { className: "apex-main" },
+          "main",
+          { className: "workspace-body" },
           h(
             "header",
-            { className: "topbar" },
+            { className: "subtle-header" },
             h(
               "div",
-              { className: "topbar-left" },
-              h("button", { className: "mobile-menu-btn", onClick: () => setMobileNavOpen(v => !v) }, "☰"),
-              h("div", null,
-                h("h1", { className: "page-title" }, NAV.find(n => n.id === activeView)?.label || "Overview"),
-                h("p", { className: "page-sub" },
-                  activeView === "overview"
-                    ? `Executive summary of the ${summary.window_label} refund close reconciliation`
-                    : activeView === "causes"
-                    ? "Evidence-backed attribution of every dollar in the discrepancy"
-                    : activeView === "transactions"
-                    ? `Inspect all ${fmtInt(summary.total_flagged_tx)} flagged transactions queried from SQLite`
-                    : "Automated clawback safety guardrails & tiered remediation plan"
-                )
-              )
+              { className: "subtle-title" },
+              h("strong", null, activeView === "overview" ? "Nexgile · Refund Reconciliation" : activeView === "causes" ? "Root Causes (4)" : activeView === "transactions" ? "Flagged Transactions (1,340)" : "Remediation & Safety"),
+              h("span", { className: "mono" }, `${summary.window_label} · Run #${latestRun.run_id} (${latestRun.duration_ms} ms)`)
             ),
             h(
               "div",
-              { className: "topbar-pills" },
-              h("span", { className: "pill pill-mint" }, h("span", { className: "dot" }), `Exact Match · ${fmtUsd(summary.unexplained_cents)} Unexplained`),
-              h(MagneticButton, { className: "btn-sm btn-gold", onClick: refreshAudit }, "Refresh Live")
+              { className: "status-pills" },
+              h("span", { className: "pill pill-mint" }, h("span", { className: "dot" }), backendOnline ? "SQLite Live" : "SQLite Mirror"),
+              h("span", { className: "pill pill-lime mono" }, `Unexplained ${fmtUsd(summary.unexplained_cents)}`),
+              h("span", { className: "pill pill-coral" }, "clawback.py BLOCKED")
             )
           ),
 
-          h(
-            "main",
-            { className: "view-container", key: activeView },
-            banner && h(
+          banner && h(
+            "div",
+            { className: "banner-toast", role: "status" },
+            h("span", null, banner),
+            h("button", { className: "icon-dots-btn", onClick: () => setBanner(null) }, "Dismiss")
+          ),
+
+          activeView === "overview" && h(
+            React.Fragment,
+            null,
+            h(
               "div",
-              { className: "status-banner", role: "status" },
-              h("span", null, banner),
-              h(MagneticButton, { className: "btn-sm", onClick: () => setBanner(null) }, "Dismiss")
+              { className: "kpi-three-grid" },
+              h(DonutKpiCard, {
+                title: "Provider Settlements",
+                amountCents: summary.provider_settlements_cents,
+                subText: `${fmtInt(summary.provider_settlement_count)} settled`,
+                badgeText: "100% Tracked",
+                badgeKind: "mint",
+                pct: matchedPct,
+                ringColor: "#D7F5A8",
+              }),
+              h(DonutKpiCard, {
+                title: `Ledger ${summary.window_label}`,
+                amountCents: summary.ledger_posted_cents,
+                subText: `${fmtInt(summary.ledger_posted_count)} posted`,
+                badgeText: `-${fmtUsd(summary.total_gap_cents)}`,
+                badgeKind: "coral",
+                pct: cashLossPct,
+                ringColor: "#5ED3B7",
+              }),
+              h(DonutKpiCard, {
+                title: "Total Discrepancy",
+                amountCents: summary.total_gap_cents,
+                subText: `${fmtInt(summary.total_flagged_tx)} flagged tx`,
+                badgeText: "4 Root Causes",
+                badgeKind: "cyan",
+                pct: 100,
+                ringColor: "#5CCDF2",
+              })
             ),
 
-            activeView === "overview" && h(
-              React.Fragment,
-              null,
-              h(
-                "div",
-                { className: "kpi-grid" },
-                h(TiltCard, { accent: "gold" }, h("div", { className: "kpi-label" }, "Provider Settlements"), h("div", { className: "kpi-value" }, h(AnimatedCounter, { value: summary.provider_settlements_cents, isUsdCents: true })), h("div", { className: "kpi-meta mono" }, `${fmtInt(summary.provider_settlement_count)} settled payouts (${summary.window_label})`)),
-                h(TiltCard, null, h("div", { className: "kpi-label" }, `Ledger ${summary.window_label}`), h("div", { className: "kpi-value" }, h(AnimatedCounter, { value: summary.ledger_posted_cents, isUsdCents: true })), h("div", { className: "kpi-meta mono" }, `${fmtInt(summary.ledger_posted_count)} posted entries in close window`)),
-                h(TiltCard, { accent: "coral" }, h("div", { className: "kpi-label" }, "Total Discrepancy"), h("div", { className: "kpi-value", style: { color: "#FA6175" } }, h(AnimatedCounter, { value: summary.total_gap_cents, isUsdCents: true })), h("div", { className: "kpi-meta mono" }, `${fmtInt(summary.total_flagged_tx)} flagged transactions across ${causes.length} causes`)),
-                h(TiltCard, { accent: "mint" }, h("div", { className: "kpi-label" }, "Unexplained Balance"), h("div", { className: "kpi-value", style: { color: "#00E6A0" } }, h(AnimatedCounter, { value: summary.unexplained_cents, isUsdCents: true })), h("div", { className: "kpi-meta" }, "100% reconciled to the cent"))
-              ),
-
-              h(
-                TiltCard,
-                { accent: "mint" },
-                h(
-                  "div",
-                  { className: "section-header" },
-                  h("div", null, h("h2", null, "True Cash Loss vs. Accounting & Timing Adjustments"), h("div", { className: "section-sub" }, `All values queried live from ${auditState.db_name} — only ${fmtUsd(summary.true_cash_loss_cents)} left the company twice; the remaining ${fmtUsd(summary.accounting_timing_cents)} is unrecorded valid payouts, stale FX, and UTC cutoff shift.`)),
-                  h(MagneticButton, { className: "btn-mint", onClick: handleRunLiveReconciliation }, "Run Live Reconciliation")
-                ),
-                h(
-                  "div",
-                  { className: "split-bar-track" },
-                  h("div", { className: "split-bar-cash", style: { width: `${trueCashPct}%` } }),
-                  h("div", { className: "split-bar-acct", style: { width: `${acctPct}%` } })
-                ),
-                h(
-                  "div",
-                  { className: "split-legend mono" },
-                  h("span", { style: { color: "#FA6175" } }, `● True Cash Paid Twice: ${fmtUsd(summary.true_cash_loss_cents)} (${trueCashPct}% · 43 unique customers)`),
-                  h("span", { style: { color: "#00E6A0" } }, `● Missing Ledger + FX + UTC Cutoff: ${fmtUsd(summary.accounting_timing_cents)} (${acctPct}%)`)
-                )
-              ),
-
-              h(
-                "div",
-                { className: "split-grid" },
-                h(DiscrepancyBarGraph, {
-                  causes,
-                  onInspectCause: inspectCauseTransactions,
-                  onOpenDetails: () => setActiveView("causes"),
-                }),
-                h(ShareBarGraph, {
-                  causes,
-                  onInspectCause: inspectCauseTransactions,
-                })
-              ),
-
-              h(
-                "div",
-                { className: "two-col" },
-                h(
-                  TiltCard,
-                  { accent: "coral" },
-                  h("div", { className: "section-header" }, h("div", null, h("h2", null, "Automated Clawback Blocked"), h("div", { className: "section-sub" }, "Read-Only Risk Snapshot: scripts/clawback.py")), h("span", { className: "pill pill-coral" }, "BLOCKED")),
-                  h("p", { className: "section-sub", style: { marginTop: 0 } }, "Execution is strictly prohibited. Querying ledger.db read-only shows massive false positives."),
-                  h(
-                    "div",
-                    { className: "kpi-grid", style: { marginBottom: "14px" } },
-                    h("div", null, h("div", { className: "kpi-label" }, "False Positives"), h("div", { className: "kpi-value mono", style: { color: "#FA6175" } }, fmtInt(summary.false_positives_count))),
-                    h("div", null, h("div", { className: "kpi-label" }, "Wrongly At Risk"), h("div", { className: "kpi-value mono", style: { color: "#F0AD48" } }, fmtUsd(summary.wrongly_at_risk_cents)))
-                  ),
-                  h(MagneticButton, { className: "btn-coral", onClick: () => setActiveView("remediation") }, "Inspect Safety & Remediation Tiers")
-                ),
-
-                h(
-                  TiltCard,
-                  null,
-                  h("div", { className: "section-header" }, h("div", null, h("h2", null, "Live Reconciliation Audit Log"), h("div", { className: "section-sub" }, `${runs.length} total SQLite runs recorded in reconciliation_runs`))),
-                  h("div", { className: "table-wrap" },
-                    h("table", null,
-                      h("thead", null, h("tr", null, h("th", null, "Run"), h("th", null, "Trigger"), h("th", null, "Timestamp (UTC)"), h("th", null, "Gap"), h("th", null, "ms"))),
-                      h("tbody", null,
-                        runs.slice(0, 8).map(r =>
-                          h("tr", { key: r.run_id },
-                            h("td", { className: "mono", style: { color: "#C6A66B" } }, `#${r.run_id}`),
-                            h("td", { className: "mono" }, r.trigger_source),
-                            h("td", { className: "mono" }, r.executed_at),
-                            h("td", { className: "mono" }, fmtUsd(r.gap_cents)),
-                            h("td", { className: "mono", style: { color: "#00E6A0" } }, r.duration_ms)
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-              )
-            ),
-
-            activeView === "causes" && h(
-              React.Fragment,
-              null,
-              h(DiscrepancyBarGraph, {
+            h(
+              "div",
+              { className: "asymmetric-grid" },
+              h(VerticalGroupedBarChart, {
                 causes,
                 onInspectCause: inspectCauseTransactions,
-                onOpenDetails: () => inspectCauseTransactions("ALL"),
               }),
-              h(
-                "div",
-                { className: "two-col" },
-                causes.map(c => {
-                  const color = CAUSE_COLORS[c.cause_key] || "#00E6A0";
-                  let subs = [];
-                  try { if (c.sub_breakdown_json) subs = JSON.parse(c.sub_breakdown_json); } catch (_) {}
-                  return h(
-                    TiltCard,
-                    { key: c.cause_key, accent: c.cause_key === "DOUBLE_REFUND" ? "coral" : c.cause_key === "UTC_CUTOFF" ? "mint" : "gold" },
-                    h(
-                      "div",
-                      { className: "section-header" },
-                      h("div", null, h("span", { className: "pill mono", style: { borderColor: color, color, marginBottom: "6px" } }, `CAUSE #${c.cause_number} · ${c.classification}`), h("h2", null, c.title)),
-                      h("div", { style: { textAlign: "right" } }, h("div", { className: "kpi-value mono", style: { color, margin: 0, fontSize: "1.4rem" } }, fmtUsd(c.amount_cents)), h("div", { className: "section-sub mono" }, `${c.share_pct}% of gap`))
-                    ),
-                    h(
-                      "div",
-                      { className: "kpi-grid", style: { marginBottom: "10px" } },
-                      h("div", null, h("div", { className: "kpi-label" }, "Transactions"), h("div", { className: "mono", style: { fontWeight: 700 } }, fmtInt(c.tx_count))),
-                      h("div", null, h("div", { className: "kpi-label" }, "Unique Customers"), h("div", { className: "mono", style: { fontWeight: 700 } }, fmtInt(c.unique_customers)))
-                    ),
-                    subs.length > 0 && h(
-                      "div",
-                      { className: "sub-pills mono" },
-                      subs.map(s => h("span", { key: s.label, className: "pill pill-amber" }, `${s.label}: ${s.tx_count} tx · ${fmtUsd(s.amount_cents)}`))
-                    ),
-                    h("p", { style: { fontSize: "0.84rem", margin: "10px 0 6px" } }, c.description),
-                    h("div", { className: "section-sub mono", style: { marginBottom: "6px" } }, `Evidence: ${c.evidence_summary}`),
-                    h("div", { className: "section-sub mono", style: { color: "#00E6A0", marginBottom: "12px" } }, `Fix: ${c.fix_commit}`),
-                    h(MagneticButton, { className: "btn-gold btn-sm", onClick: () => inspectCauseTransactions(c.cause_key) }, `Inspect ${fmtInt(c.tx_count)} Flagged Transactions`)
-                  );
-                })
-              ),
-              h(
-                TiltCard,
-                null,
-                h("div", { className: "section-header" }, h("div", null, h("h2", null, "Auditor Comparison Table"), h("div", { className: "section-sub" }, "Every row sums directly to the exact October 2026 discrepancy queried from SQLite")), h("span", { className: "pill pill-mint mono" }, "$0.00 Unexplained")),
-                h("div", { className: "table-wrap" },
-                  h("table", null,
-                    h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Classification"), h("th", null, "Transactions"), h("th", null, "Unique Customers"), h("th", null, "Share"), h("th", null, "Amount (USD)"), h("th", null, ""))),
-                    h("tbody", null,
-                      causes.map(c =>
-                        h("tr", { key: c.cause_key },
-                          h("td", null, c.title),
-                          h("td", null, c.classification),
-                          h("td", { className: "mono" }, fmtInt(c.tx_count)),
-                          h("td", { className: "mono" }, fmtInt(c.unique_customers)),
-                          h("td", { className: "mono" }, `${c.share_pct}%`),
-                          h("td", { className: "mono" }, fmtUsd(c.amount_cents)),
-                          h("td", null, h(MagneticButton, { className: "btn-sm", onClick: () => inspectCauseTransactions(c.cause_key) }, "View"))
-                        )
-                      ),
-                      h("tr", null,
-                        h("td", null, "Unexplained Remainder"),
-                        h("td", null, "Zero Residual"),
-                        h("td", { className: "mono" }, "0"),
-                        h("td", { className: "mono" }, "0"),
-                        h("td", { className: "mono" }, "0.00%"),
-                        h("td", { className: "mono", style: { color: "#00E6A0" } }, "$0.00"),
-                        h("td", null, "")
-                      ),
-                      h("tr", { style: { fontWeight: 700, background: "rgba(198,166,107,0.08)" } },
-                        h("td", null, "Total Reconciled Discrepancy"),
-                        h("td", null, "—"),
-                        h("td", { className: "mono" }, fmtInt(summary.total_flagged_tx)),
-                        h("td", { className: "mono" }, "—"),
-                        h("td", { className: "mono" }, "100.00%"),
-                        h("td", { className: "mono", style: { color: "#C6A66B" } }, fmtUsd(summary.total_gap_cents)),
-                        h("td", null, "")
-                      )
-                    )
-                  )
-                )
-              )
+              h(SafetyVaultCard, {
+                summary,
+                onRunReconcile: handleRunLiveReconciliation,
+                onOpenSafety: () => setActiveView("remediation"),
+              })
             ),
 
-            activeView === "transactions" && h(
+            h(
               "div",
-              { className: "tilt-card static-card" },
+              { className: "asymmetric-grid" },
               h(
                 "div",
-                { className: "section-header" },
-                h("div", null, h("h2", null, `Flagged Transactions (${fmtInt(txPage.total)} matching)`), h("div", { className: "section-sub" }, "Click Edit / Inspect on any row to update customer ID or remediation status in SQLite")),
-                h("div", { className: "inline-row" },
-                  h("input", {
-                    className: "search-input",
-                    placeholder: "Search TX, Order, Customer…",
-                    value: searchText,
-                    onChange: e => { setSearchText(e.target.value); setPageOffset(0); },
-                  }),
-                  h("select", {
-                    className: "search-input",
-                    value: causeFilter,
-                    onChange: e => { setCauseFilter(e.target.value); setPageOffset(0); },
-                  },
-                    h("option", { value: "ALL" }, "All Root Causes (1,340)"),
-                    causes.map(c => h("option", { key: c.cause_key, value: c.cause_key }, `${c.title} (${fmtInt(c.tx_count)})`))
-                  )
-                )
-              ),
-              h("div", { className: "table-wrap" },
-                h("table", null,
-                  h("thead", null, h("tr", null, h("th", null, "TX ID"), h("th", null, "Order ID"), h("th", null, "Customer"), h("th", null, "Cause"), h("th", null, "Sub-Cause"), h("th", null, "Amount (USD)"), h("th", null, "Closed"), h("th", null, "Remediation"), h("th", null, "Action"))),
-                  h("tbody", null,
-                    txPage.transactions.map(t =>
-                      h("tr", { key: t.tx_id },
-                        h("td", { className: "mono" }, t.tx_id),
-                        h("td", { className: "mono" }, t.order_id),
-                        h("td", { className: "mono", style: { color: "#C6A66B" } }, t.customer_id),
-                        h("td", null, t.classification),
-                        h("td", { className: "mono" }, t.sub_cause),
-                        h("td", { className: "mono" }, fmtUsd(t.discrepancy_cents)),
-                        h("td", { className: "mono" }, t.closed_month),
-                        h("td", { className: "mono" }, t.remediation_status),
-                        h("td", null, h(MagneticButton, { className: "btn-sm btn-gold", onClick: () => setSelectedTx(t) }, "Inspect / Edit"))
-                      )
-                    )
-                  )
-                )
-              ),
-              h(
-                "div",
-                { className: "inline-row", style: { justifyContent: "space-between", marginTop: "12px" } },
-                h("span", { className: "section-sub mono" }, `Showing ${txPage.total === 0 ? 0 : pageOffset + 1}–${Math.min(pageOffset + 50, txPage.total)} of ${fmtInt(txPage.total)}`),
-                h("div", { className: "inline-row" },
-                  h(MagneticButton, { className: "btn-sm", disabled: pageOffset === 0, onClick: () => setPageOffset(p => Math.max(0, p - 50)) }, "Previous 50"),
-                  h(MagneticButton, { className: "btn-sm", disabled: pageOffset + 50 >= txPage.total, onClick: () => setPageOffset(p => p + 50) }, "Next 50")
-                )
-              )
-            ),
-
-            activeView === "remediation" && h(
-              React.Fragment,
-              null,
-              h(
-                TiltCard,
-                { accent: "coral" },
-                h("div", { className: "section-header" }, h("div", null, h("h2", null, "clawback.py Target (Blocked — Read-Only)"), h("div", { className: "section-sub" }, "Running scripts/clawback.py blindly would wrongly charge 3,070 valid customers ($893,763.20 at risk)")), h("span", { className: "pill pill-coral" }, "EXECUTION BLOCKED")),
+                { className: "neo-card" },
                 h(
                   "div",
-                  { className: "kpi-grid" },
-                  h("div", null, h("div", { className: "kpi-label" }, "False Positives Blocked"), h("div", { className: "kpi-value mono", style: { color: "#FA6175" } }, fmtInt(summary.false_positives_count))),
-                  h("div", null, h("div", { className: "kpi-label" }, "Wrongly At Risk"), h("div", { className: "kpi-value mono", style: { color: "#F0AD48" } }, fmtUsd(summary.wrongly_at_risk_cents))),
-                  h("div", null, h("div", { className: "kpi-label" }, "Actual True Cash Twice"), h("div", { className: "kpi-value mono", style: { color: "#C6A66B" } }, fmtUsd(summary.true_cash_loss_cents))),
-                  h("div", null, h("div", { className: "kpi-label" }, "Safe Accounting / Backfill"), h("div", { className: "kpi-value mono", style: { color: "#00E6A0" } }, fmtUsd(summary.accounting_timing_cents)))
+                  { className: "card-head" },
+                  h("h2", null, "Root Cause Attribution"),
+                  h("button", { className: "icon-dots-btn", onClick: () => setActiveView("causes") }, "All 4 Causes")
+                ),
+                h(
+                  "div",
+                  { className: "table-wrap" },
+                  h(
+                    "table",
+                    { className: "neo-table" },
+                    h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Share"), h("th", null, "Amount (USD)"), h("th", null, "Customers"), h("th", null, "Classification"), h("th", null, "Tx"), h("th", null, ""))),
+                    h(
+                      "tbody",
+                      null,
+                      causes.map(c => {
+                        const meta = CAUSE_ICONS[c.cause_key] || { bg: "rgba(255,255,255,0.1)", fg: "#D7F5A8", glyph: "•", tag: c.classification };
+                        return h(
+                          "tr",
+                          { key: c.cause_key },
+                          h("td", null,
+                            h("div", { className: "asset-cell" },
+                              h("div", { className: "asset-icon", style: { background: meta.bg, color: meta.fg } }, meta.glyph),
+                              h("div", null, h("div", { className: "asset-name" }, c.title), h("div", { className: "asset-sub mono" }, c.classification))
+                            )
+                          ),
+                          h("td", { className: "mono", style: { color: "#4BE3AC" } }, `${c.share_pct}%`),
+                          h("td", { className: "mono" }, fmtUsd(c.amount_cents)),
+                          h("td", { className: "mono" }, fmtInt(c.unique_customers)),
+                          h("td", null, h("span", { className: "status-bar-tag", style: { color: meta.fg } }, meta.tag)),
+                          h("td", { className: "mono" }, fmtInt(c.tx_count)),
+                          h("td", null, h("button", { className: "icon-dots-btn", onClick: () => inspectCauseTransactions(c.cause_key), title: "Inspect flagged transactions" }, "•••"))
+                        );
+                      })
+                    )
+                  )
                 )
               ),
+
               h(
-                TiltCard,
-                null,
-                h("div", { className: "section-header" }, h("h2", null, "Tiered Remediation Plan by Root Cause")),
-                h("div", { className: "table-wrap" },
-                  h("table", null,
-                    h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Amount"), h("th", null, "Customers"), h("th", null, "Customer Charge?"), h("th", null, "Approved Remediation Action"))),
-                    h("tbody", null,
-                      h("tr", null, h("td", null, "Double Refunds"), h("td", { className: "mono", style: { color: "#FA6175" } }, "$16,842.30"), h("td", { className: "mono" }, "43"), h("td", { className: "mono", style: { color: "#F0AD48" } }, "Finance Outreach Only"), h("td", null, "Verify 43 duplicate order_id pairs in settlements; never auto-debit via clawback.py")),
-                      h("tr", null, h("td", null, "Blind Retries & Crashes"), h("td", { className: "mono" }, "$14,518.45"), h("td", { className: "mono" }, "29"), h("td", { className: "mono", style: { color: "#00E6A0" } }, "NO (Valid Payout)"), h("td", null, "Backfill 29 missing ledger entries (19 timeouts + 10 crashes) via provider status check")),
-                      h("tr", null, h("td", null, "Stale EUR/USD FX Rate"), h("td", { className: "mono" }, "$4,531.95"), h("td", { className: "mono" }, "1,113"), h("td", { className: "mono", style: { color: "#00E6A0" } }, "NO (Accounting Only)"), h("td", null, "Revalue 1,250 EUR entries using date-keyed daily fx_rates.csv + Decimal ROUND_HALF_UP")),
-                      h("tr", null, h("td", null, "Oct 31 UTC Cutoff Shift"), h("td", { className: "mono" }, "$5,320.17"), h("td", { className: "mono" }, "18"), h("td", { className: "mono", style: { color: "#00E6A0" } }, "NO (Accounting Only)"), h("td", null, "Reclassify 18 late 2026-10-31 UTC payouts from closed_month='2026-11' to '2026-10'"))
+                "div",
+                { className: "neo-card" },
+                h(
+                  "div",
+                  { className: "card-head" },
+                  h("div", null, h("h2", null, "Live Audit Log"), h("div", { className: "asset-sub" }, "Recent SQLite runs")),
+                  h("button", { className: "circle-action-btn", onClick: handleRunLiveReconciliation, title: "Run Live Reconciliation" }, "⋮")
+                ),
+                h(
+                  "div",
+                  { className: "activity-list" },
+                  runs.slice(0, 4).map(r =>
+                    h(
+                      "div",
+                      { key: r.run_id, className: "activity-row" },
+                      h(
+                        "div",
+                        { className: "activity-left" },
+                        h("div", { className: "activity-icon mono" }, `#${r.run_id}`),
+                        h("div", null, h("div", { className: "activity-title" }, r.trigger_source), h("div", { className: "activity-sub mono" }, r.executed_at))
+                      ),
+                      h("div", { className: "activity-val mono" }, fmtUsd(r.gap_cents), h("div", { className: "asset-sub", style: { color: "#4BE3AC" } }, `${r.duration_ms} ms`))
                     )
+                  )
+                )
+              )
+            )
+          ),
+
+          activeView === "causes" && h(
+            React.Fragment,
+            null,
+            h(VerticalGroupedBarChart, { causes, onInspectCause: inspectCauseTransactions }),
+            h(
+              "div",
+              { className: "two-col" },
+              causes.map(c => {
+                const meta = CAUSE_ICONS[c.cause_key] || { fg: "#D7F5A8" };
+                let subs = [];
+                try { if (c.sub_breakdown_json) subs = JSON.parse(c.sub_breakdown_json); } catch (_) {}
+                return h(
+                  "div",
+                  { key: c.cause_key, className: "neo-card" },
+                  h("div", { className: "card-head" },
+                    h("div", null, h("span", { className: "pill", style: { color: meta.fg, marginBottom: "6px" } }, `CAUSE #${c.cause_number} · ${c.classification}`), h("h2", null, c.title)),
+                    h("div", { className: "mono", style: { color: meta.fg, fontSize: "1.25rem", fontWeight: 700 } }, fmtUsd(c.amount_cents))
+                  ),
+                  h("div", { className: "asset-sub mono", style: { marginBottom: "8px" } }, `${c.share_pct}% of gap · ${fmtInt(c.tx_count)} tx · ${fmtInt(c.unique_customers)} unique customers`),
+                  subs.length > 0 && h("div", { className: "inline-row", style: { marginBottom: "8px" } }, subs.map(s => h("span", { key: s.label, className: "pill mono" }, `${s.label}: ${s.tx_count} tx · ${fmtUsd(s.amount_cents)}`))),
+                  h("p", { style: { fontSize: "0.82rem", color: "#DCE6E1", margin: "8px 0" } }, c.description),
+                  h("div", { className: "asset-sub mono", style: { marginBottom: "6px" } }, `Evidence: ${c.evidence_summary}`),
+                  h("div", { className: "asset-sub mono", style: { color: "#4BE3AC", marginBottom: "10px" } }, `Fix: ${c.fix_commit}`),
+                  h("button", { className: "btn-pill lime", onClick: () => inspectCauseTransactions(c.cause_key) }, `Inspect ${fmtInt(c.tx_count)} Flagged Transactions`)
+                );
+              })
+            )
+          ),
+
+          activeView === "transactions" && h(
+            "div",
+            { className: "neo-card" },
+            h(
+              "div",
+              { className: "card-head" },
+              h("div", null, h("h2", null, `Flagged Transactions (${fmtInt(txPage.total)} matching)`), h("div", { className: "asset-sub" }, "Click Inspect / Edit to update customer ID or remediation status in SQLite")),
+              h(
+                "div",
+                { className: "inline-row" },
+                h("input", { className: "search-input", placeholder: "Search TX, Order, Customer…", value: searchText, onChange: e => { setSearchText(e.target.value); setPageOffset(0); } }),
+                h("select", { className: "filter-select", value: causeFilter, onChange: e => { setCauseFilter(e.target.value); setPageOffset(0); } },
+                  h("option", { value: "ALL" }, "All Root Causes (1,340)"),
+                  causes.map(c => h("option", { key: c.cause_key, value: c.cause_key }, `${c.title} (${fmtInt(c.tx_count)})`))
+                )
+              )
+            ),
+            h(
+              "div",
+              { className: "table-wrap" },
+              h(
+                "table",
+                { className: "neo-table" },
+                h("thead", null, h("tr", null, h("th", null, "TX ID"), h("th", null, "Order"), h("th", null, "Customer"), h("th", null, "Cause"), h("th", null, "Amount"), h("th", null, "Closed"), h("th", null, "Remediation"), h("th", null, "Action"))),
+                h(
+                  "tbody",
+                  null,
+                  txPage.transactions.map(t =>
+                    h("tr", { key: t.tx_id },
+                      h("td", { className: "mono" }, t.tx_id),
+                      h("td", { className: "mono" }, t.order_id),
+                      h("td", { className: "mono", style: { color: "#D7F5A8" } }, t.customer_id),
+                      h("td", null, t.classification),
+                      h("td", { className: "mono" }, fmtUsd(t.discrepancy_cents)),
+                      h("td", { className: "mono" }, t.closed_month),
+                      h("td", { className: "mono" }, t.remediation_status),
+                      h("td", null, h("button", { className: "icon-dots-btn", onClick: () => setSelectedTx(t) }, "Inspect / Edit"))
+                    )
+                  )
+                )
+              )
+            ),
+            h(
+              "div",
+              { className: "inline-row", style: { justifyContent: "space-between", marginTop: "12px" } },
+              h("span", { className: "asset-sub mono" }, `Showing ${txPage.total === 0 ? 0 : pageOffset + 1}–${Math.min(pageOffset + 50, txPage.total)} of ${fmtInt(txPage.total)}`),
+              h("div", { className: "inline-row" },
+                h("button", { className: "btn-pill", disabled: pageOffset === 0, onClick: () => setPageOffset(p => Math.max(0, p - 50)) }, "Previous 50"),
+                h("button", { className: "btn-pill", disabled: pageOffset + 50 >= txPage.total, onClick: () => setPageOffset(p => p + 50) }, "Next 50")
+              )
+            )
+          ),
+
+          activeView === "remediation" && h(
+            React.Fragment,
+            null,
+            h(
+              "div",
+              { className: "kpi-three-grid" },
+              h(DonutKpiCard, { title: "False Positives Blocked", amountCents: summary.wrongly_at_risk_cents, subText: `${fmtInt(summary.false_positives_count)} customers protected`, badgeText: "BLOCKED", badgeKind: "coral", pct: 100, ringColor: "#F25C69" }),
+              h(DonutKpiCard, { title: "True Cash Paid Twice", amountCents: summary.true_cash_loss_cents, subText: "43 unique customers", badgeText: "40.87%", badgeKind: "lime", pct: cashLossPct, ringColor: "#D7F5A8" }),
+              h(DonutKpiCard, { title: "Accounting / Backfill", amountCents: summary.accounting_timing_cents, subText: "Missing + FX + Cutoff", badgeText: "59.13%", badgeKind: "mint", pct: 100 - cashLossPct, ringColor: "#4BE3AC" })
+            ),
+            h(
+              "div",
+              { className: "neo-card" },
+              h("div", { className: "card-head" }, h("h2", null, "Tiered Remediation Plan (scripts/clawback.py Blocked — Read-Only)")),
+              h("div", { className: "table-wrap" },
+                h("table", { className: "neo-table" },
+                  h("thead", null, h("tr", null, h("th", null, "Root Cause"), h("th", null, "Amount"), h("th", null, "Customers"), h("th", null, "Customer Charge?"), h("th", null, "Approved Remediation Action"))),
+                  h("tbody", null,
+                    h("tr", null, h("td", null, "Double Refunds"), h("td", { className: "mono", style: { color: "#F25C69" } }, "$16,842.30"), h("td", { className: "mono" }, "43"), h("td", { className: "mono" }, "Finance Outreach Only"), h("td", null, "Verify 43 duplicate order_id pairs in settlements; never auto-debit via clawback.py")),
+                    h("tr", null, h("td", null, "Blind Retries & Crashes"), h("td", { className: "mono", style: { color: "#F0AD48" } }, "$14,518.45"), h("td", { className: "mono" }, "29"), h("td", { className: "mono", style: { color: "#4BE3AC" } }, "NO (Valid Payout)"), h("td", null, "Backfill 29 missing ledger entries (19 timeouts + 10 crashes) via provider status check")),
+                    h("tr", null, h("td", null, "Stale EUR/USD FX Rate"), h("td", { className: "mono", style: { color: "#5CCDF2" } }, "$4,531.95"), h("td", { className: "mono" }, "1,113"), h("td", { className: "mono", style: { color: "#4BE3AC" } }, "NO (Accounting Only)"), h("td", null, "Revalue 1,250 EUR entries using date-keyed daily fx_rates.csv + Decimal ROUND_HALF_UP")),
+                    h("tr", null, h("td", null, "Oct 31 UTC Cutoff Shift"), h("td", { className: "mono", style: { color: "#D7F5A8" } }, "$5,320.17"), h("td", { className: "mono" }, "18"), h("td", { className: "mono", style: { color: "#4BE3AC" } }, "NO (Accounting Only)"), h("td", null, "Reclassify 18 late 2026-10-31 UTC payouts from closed_month='2026-11' to '2026-10'"))
                   )
                 )
               )
