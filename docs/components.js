@@ -200,7 +200,7 @@
       h(
         "div",
         { className: "vault-top" },
-        h("div", { className: "rail-logo", style: { width: 34, height: 34 } }, h("div", { className: "rail-logo-inner" }, "NX")),
+        h("div", { className: "nx-badge", style: { width: 34, height: 34, fontSize: "0.78rem" } }, "NX"),
         h("button", { className: "circle-action-btn", onClick: onRunReconcile, title: "Run Live Reconciliation" }, "+")
       ),
       h(

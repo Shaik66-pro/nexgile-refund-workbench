@@ -17,6 +17,20 @@
     UTC_CUTOFF: { bg: "rgba(215,245,168,0.18)", fg: "#D7F5A8", glyph: "⏱", tag: "Shifted" },
   };
 
+  function SidebarIcon({ id }) {
+    const common = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round", strokeLinejoin: "round" };
+    if (id === "overview") {
+      return h("svg", common, h("rect", { x: 3, y: 3, width: 7, height: 7, rx: 1.5 }), h("rect", { x: 14, y: 3, width: 7, height: 7, rx: 1.5 }), h("rect", { x: 3, y: 14, width: 7, height: 7, rx: 1.5 }), h("rect", { x: 14, y: 14, width: 7, height: 7, rx: 1.5 }));
+    }
+    if (id === "causes") {
+      return h("svg", common, h("circle", { cx: 6, cy: 6, r: 2.5 }), h("circle", { cx: 18, cy: 8, r: 2.5 }), h("circle", { cx: 18, cy: 18, r: 2.5 }), h("path", { d: "M8.5 6H12a2 2 0 0 1 2 2v8a2 2 0 0 0 2 2h0" }), h("path", { d: "M8.5 6H15.5" }));
+    }
+    if (id === "transactions") {
+      return h("svg", common, h("rect", { x: 3, y: 4, width: 18, height: 16, rx: 2 }), h("path", { d: "M3 10h18" }), h("path", { d: "M9 10v10" }));
+    }
+    return h("svg", common, h("path", { d: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z" }), h("path", { d: "M12 8.5v4" }), h("circle", { cx: 12, cy: 15.8, r: 0.7, fill: "currentColor" }));
+  }
+
   function AuditApp() {
     const [sim] = useState(() => window.NexgileAuditSim.createAuditSimulator());
     const [backendOnline, setBackendOnline] = useState(false);
@@ -144,10 +158,10 @@
     const cashLossPct = Math.round((summary.true_cash_loss_cents / summary.total_gap_cents) * 100);
 
     const NAV = [
-      { id: "overview", title: "Overview", icon: "⊞" },
-      { id: "causes", title: `Root Causes (${causes.length})`, icon: "⊟" },
-      { id: "transactions", title: `Transactions (${fmtInt(summary.total_flagged_tx)})`, icon: "▥" },
-      { id: "remediation", title: "Remediation & Safety (BLOCKED)", icon: "⚙" },
+      { id: "overview", label: "Overview", badge: null, badgeKind: null },
+      { id: "causes", label: "Root Causes", badge: String(causes.length), badgeKind: "count" },
+      { id: "transactions", label: "Transactions", badge: fmtInt(summary.total_flagged_tx), badgeKind: "count" },
+      { id: "remediation", label: "Remediation & Safety", badge: "BLOCKED", badgeKind: "blocked" },
     ];
 
     return h(
@@ -158,30 +172,67 @@
         { className: "glass-frame" },
         h(
           "aside",
-          { className: "icon-rail", "aria-label": "Workspace navigation" },
-          h("div", { className: "rail-logo", title: "Nexgile Refund Reconciliation Audit Workspace" }, h("div", { className: "rail-logo-inner" }, "NX")),
+          { className: "audit-sidebar", "aria-label": "Audit Workspace navigation" },
           h(
-            "nav",
-            { className: "rail-nav" },
-            NAV.map(item =>
-              h(
-                "button",
-                {
-                  key: item.id,
-                  className: `rail-btn ${activeView === item.id ? "active" : ""}`,
-                  title: item.title,
-                  "aria-label": item.title,
-                  onClick: () => setActiveView(item.id),
-                },
-                h("span", { style: { fontSize: "1.15rem" } }, item.icon)
+            "div",
+            { className: "sidebar-top" },
+            h(
+              "div",
+              { className: "sidebar-brand" },
+              h("div", { className: "nx-badge" }, "NX"),
+              h("div", null, h("div", { className: "brand-name" }, "Nexgile"), h("div", { className: "brand-sub" }, "Refund Reconciliation"))
+            ),
+            h("div", { className: "sidebar-section-label" }, "AUDIT WORKSPACE"),
+            h(
+              "nav",
+              { className: "sidebar-nav" },
+              NAV.map(item =>
+                h(
+                  "button",
+                  {
+                    key: item.id,
+                    className: `sidebar-item ${activeView === item.id ? "active" : ""}`,
+                    onClick: () => setActiveView(item.id),
+                  },
+                  h(
+                    "span",
+                    { className: "sidebar-item-left" },
+                    h("span", { className: "sidebar-item-icon" }, h(SidebarIcon, { id: item.id })),
+                    h("span", { className: "sidebar-item-label" }, item.label)
+                  ),
+                  item.badge && h("span", { className: item.badgeKind === "blocked" ? "sidebar-blocked-pill" : "sidebar-count-pill" }, item.badge)
+                )
               )
             )
           ),
           h(
             "div",
-            { className: "rail-bottom" },
-            h("div", { className: "rail-avatar", title: `DB: ${auditState.db_name} · Python ${auditState.python_version}` }, "DB"),
-            h("button", { className: "rail-btn", title: "Refresh Live SQLite", "aria-label": "Refresh Live", onClick: refreshAudit }, "↻")
+            { className: "sidebar-bottom" },
+            h(
+              "div",
+              { className: "sqlite-status-card" },
+              h(
+                "div",
+                { className: "sqlite-status-head" },
+                h("span", { className: "sqlite-dot" }),
+                h("span", null, backendOnline ? "SQLite Live" : "SQLite Mirror")
+              ),
+              h("div", { className: "sqlite-meta-line" }, `DB: ${auditState.db_name}`),
+              h("div", { className: "sqlite-meta-line" }, `Python: ${auditState.python_version}`),
+              h("div", { className: "sqlite-meta-line" }, `Run #${latestRun.run_id} · ${latestRun.duration_ms} ms`)
+            ),
+            h(
+              "div",
+              {
+                className: "clawback-status-box",
+                role: "button",
+                tabIndex: 0,
+                onClick: () => setActiveView("remediation"),
+                onKeyDown: e => { if (e.key === "Enter" || e.key === " ") setActiveView("remediation"); },
+              },
+              h("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2 }, h("rect", { x: 4, y: 11, width: 16, height: 10, rx: 2 }), h("path", { d: "M8 11V7a4 4 0 0 1 8 0v4" })),
+              h("span", null, "clawback.py blocked (read-only)")
+            )
           )
         ),
 
